@@ -1,5 +1,7 @@
 import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
+from django.conf import settings
 from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
@@ -10,6 +12,9 @@ from POS import services
 @override_settings(SESSION_ENGINE='django.contrib.sessions.backends.cache')
 class SecurityViewsTests(SimpleTestCase):
     def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
         cache.clear()
 
     def _login_session(self, es_admin='N', es_supervisor='N'):
@@ -385,6 +390,12 @@ class SecurityServicesTests(SimpleTestCase):
 
 @override_settings(SESSION_ENGINE='django.contrib.sessions.backends.cache')
 class TemplateContrastTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
     def _login_session(self):
         session = self.client.session
         session['usuario_activo'] = {
@@ -403,6 +414,9 @@ class TemplateContrastTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '--color-boton: #10b981;')
         self.assertContains(response, '--color-fondo: #f1f5f9;')
+        self.assertContains(response, 'vendor/bootstrap/css/bootstrap.min.css')
+        self.assertNotContains(response, 'cdn.jsdelivr.net')
+        self.assertNotContains(response, 'fonts.googleapis.com')
 
     @patch('POS.views.services.obtener_turno_activo', return_value={'fecha': '17/11/2026', 'turno_texto': 'DIA'})
     @patch('POS.views.services.getEstadoMesas', return_value=[
@@ -413,10 +427,18 @@ class TemplateContrastTests(SimpleTestCase):
         self._login_session()
         response = self.client.get(reverse('seleccion_mesas'))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, '--border-libre: #cbd5e1;')
-        self.assertContains(response, '--border-ocupada: #93c5fd;')
-        self.assertContains(response, '--border-impresa: #fca5a5;')
+        self.assertContains(response, 'vendor/bootstrap/css/bootstrap.min.css')
+        self.assertContains(response, 'vendor/fontawesome/css/all.min.css')
+        self.assertContains(response, 'POS/css/mesas.css')
+        self.assertContains(response, 'POS/js/mesas.js')
         self.assertContains(response, 'opacity: 0.7;')
+        self.assertNotContains(response, 'cdn.jsdelivr.net')
+        self.assertNotContains(response, 'cdnjs.cloudflare.com')
+
+        css_mesas = (Path(settings.BASE_DIR) / 'static' / 'POS' / 'css' / 'mesas.css').read_text(encoding='utf-8')
+        self.assertIn('--border-libre: #cbd5e1;', css_mesas)
+        self.assertIn('--border-ocupada: #93c5fd;', css_mesas)
+        self.assertIn('--border-impresa: #fca5a5;', css_mesas)
 
     @patch('POS.views.services.validar_acceso_folio')
     @patch('POS.views.services.obtener_consumos_mesa', return_value=[])
@@ -435,15 +457,136 @@ class TemplateContrastTests(SimpleTestCase):
         response = self.client.get(reverse('comanda', args=['01', '1', '1001']))
         self.assertEqual(response.status_code, 200)
         mock_acceso.assert_called_once()
-        self.assertContains(response, '--color-grupo: #0ea5e9;')
-        self.assertContains(response, '.nota-ticket')
-        self.assertNotContains(response, "noteElement.className = 'text-warning")
+        self.assertContains(response, 'vendor/bootstrap/css/bootstrap.min.css')
+        self.assertContains(response, 'vendor/fontawesome/css/all.min.css')
+        self.assertContains(response, 'POS/css/comanda.css')
+        self.assertContains(response, 'POS/js/comanda.js')
+        self.assertContains(response, 'data-folio="1001"')
+        self.assertContains(response, 'data-punto="01"')
+        self.assertNotContains(response, 'cdn.jsdelivr.net')
+        self.assertNotContains(response, 'cdnjs.cloudflare.com')
+
+        css_comanda = (Path(settings.BASE_DIR) / 'static' / 'POS' / 'css' / 'comanda.css').read_text(encoding='utf-8')
+        js_comanda = (Path(settings.BASE_DIR) / 'static' / 'POS' / 'js' / 'comanda.js').read_text(encoding='utf-8')
+        self.assertIn('--color-grupo: #0ea5e9;', css_comanda)
+        self.assertIn('.nota-ticket', css_comanda)
+        self.assertNotIn("noteElement.className = 'text-warning", js_comanda)
+
+
+class CatalogCacheTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    @override_settings(CATALOG_CACHE_TTL=120)
+    @patch('POS.services.connection')
+    def test_catalog_queries_use_cache_within_ttl(self, mock_conn):
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+        # 1. Familias
+        mock_cursor.fetchall.return_value = [('01', 'BEBIDAS ')]
+        f1 = services.get_familias_punto('CAF')
+        f2 = services.get_familias_punto('CAF')
+        self.assertEqual(f1, [{'clase': '01', 'nombre': 'BEBIDAS'}])
+        self.assertEqual(f2, f1)
+        self.assertEqual(mock_cursor.execute.call_count, 1)
+
+        # 2. Grupos
+        mock_cursor.reset_mock()
+        mock_cursor.fetchall.return_value = [('G1', 'SIN ALCOHOL ')]
+        g1 = services.get_grupos_punto('CAF', '01')
+        g2 = services.get_grupos_punto('CAF', '01')
+        self.assertEqual(g1, [{'grupo': 'G1', 'nombre': 'SIN ALCOHOL'}])
+        self.assertEqual(g2, g1)
+        self.assertEqual(mock_cursor.execute.call_count, 1)
+
+        # 3. Productos
+        mock_cursor.reset_mock()
+        mock_cursor.fetchall.return_value = [('P1', 'COCA COLA ', 2000, '0 ')]
+        p1 = services.get_productos_grupo('CAF', '01', 'G1')
+        p2 = services.get_productos_grupo('CAF', '01', 'G1')
+        self.assertEqual(p1, [{'codigo': 'P1', 'nombre': 'COCA COLA', 'precio': 2000.0, 'es_menu': False}])
+        self.assertEqual(p2, p1)
+        self.assertEqual(mock_cursor.execute.call_count, 1)
+
+        # 4. Variedades (incluye caché de lista vacía [])
+        mock_cursor.reset_mock()
+        mock_cursor.fetchall.return_value = []
+        v1 = services.obtener_variedades_producto('01', 'G1', 'P1')
+        v2 = services.obtener_variedades_producto('01', 'G1', 'P1')
+        self.assertEqual(v1, [])
+        self.assertEqual(v2, [])
+        self.assertEqual(mock_cursor.execute.call_count, 1)
+
+        # 5. Opciones de menú
+        mock_cursor.reset_mock()
+        mock_cursor.fetchall.return_value = [('1', 'ENSALADA ', '01', 'G2', 'P9', 0)]
+        m1 = services.obtener_opciones_menu('01', 'G1', 'M1')
+        m2 = services.obtener_opciones_menu('01', 'G1', 'M1')
+        self.assertIn('Entradas', m1)
+        self.assertEqual(m2, m1)
+        self.assertEqual(mock_cursor.execute.call_count, 1)
+
+    @override_settings(CATALOG_CACHE_TTL=0)
+    @patch('POS.services.connection')
+    def test_catalog_cache_disabled_when_ttl_is_zero(self, mock_conn):
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+        mock_cursor.fetchall.return_value = [('01', 'BEBIDAS')]
+
+        services.get_familias_punto('CAF')
+        services.get_familias_punto('CAF')
+        self.assertEqual(mock_cursor.execute.call_count, 2)
+
+
+class StaticAssetsAndOfflineTests(SimpleTestCase):
+    def test_local_vendor_and_pos_static_files_exist_and_are_non_empty(self):
+        base_static = Path(settings.BASE_DIR) / 'static'
+        required_files = [
+            'vendor/bootstrap/css/bootstrap.min.css',
+            'vendor/bootstrap/js/bootstrap.bundle.min.js',
+            'vendor/fontawesome/css/all.min.css',
+            'vendor/fontawesome/webfonts/fa-solid-900.woff2',
+            'vendor/fontawesome/webfonts/fa-solid-900.ttf',
+            'vendor/fontawesome/webfonts/fa-regular-400.woff2',
+            'vendor/fontawesome/webfonts/fa-regular-400.ttf',
+            'vendor/fontawesome/webfonts/fa-brands-400.woff2',
+            'vendor/fontawesome/webfonts/fa-brands-400.ttf',
+            'vendor/fontawesome/webfonts/fa-v4compatibility.woff2',
+            'vendor/fontawesome/webfonts/fa-v4compatibility.ttf',
+            'POS/css/mesas.css',
+            'POS/js/mesas.js',
+            'POS/css/comanda.css',
+            'POS/js/comanda.js',
+        ]
+        for rel in required_files:
+            file_path = base_static / rel
+            self.assertTrue(file_path.is_file(), msg=f"Falta archivo estático requerido: {rel}")
+            self.assertGreater(file_path.stat().st_size, 0, msg=f"Archivo estático vacío: {rel}")
+
+    def test_templates_have_no_external_cdns_and_js_files_have_no_django_tags(self):
+        base = Path(settings.BASE_DIR)
+        for tpl_rel in ('templates/login.html', 'templates/POS/mesas.html', 'templates/POS/comanda.html'):
+            content = (base / tpl_rel).read_text(encoding='utf-8')
+            self.assertNotIn('cdn.jsdelivr.net', content, msg=f"CDN detectado en {tpl_rel}")
+            self.assertNotIn('cdnjs.cloudflare.com', content, msg=f"CDN detectado en {tpl_rel}")
+            self.assertNotIn('fonts.googleapis.com', content, msg=f"CDN detectado en {tpl_rel}")
+
+        for js_rel in ('static/POS/js/mesas.js', 'static/POS/js/comanda.js'):
+            js_content = (base / js_rel).read_text(encoding='utf-8')
+            self.assertNotIn('{{', js_content, msg=f"Etiqueta Django '{{{{' detectada en {js_rel}")
+            self.assertNotIn('{%', js_content, msg=f"Etiqueta Django '{{%' detectada en {js_rel}")
 
 
 class SettingsConfigurationTests(SimpleTestCase):
     def test_settings_include_persistent_connections_and_security_headers(self):
-        from django.conf import settings
         self.assertEqual(settings.DATABASES['default']['CONN_MAX_AGE'], 60)
+        self.assertEqual(settings.CACHES['default']['BACKEND'], 'django.core.cache.backends.locmem.LocMemCache')
+        self.assertGreaterEqual(settings.CATALOG_CACHE_TTL, 0)
+        self.assertNotIn('django.contrib.admin', settings.INSTALLED_APPS)
         self.assertTrue(settings.SECURE_CONTENT_TYPE_NOSNIFF)
         self.assertEqual(settings.X_FRAME_OPTIONS, 'DENY')
         self.assertIn('http://localhost', settings.CSRF_TRUSTED_ORIGINS)

@@ -56,11 +56,17 @@ MerquenPOS/
 ├── templates/
 │   ├── login.html                # (~171 líneas) Pantalla táctil de inicio de sesión
 │   └── POS/
-│       ├── mesas.html            # (~582 líneas) Plano de mesas, tabs por punto y modales táctiles
-│       └── comanda.html          # (~1.231 líneas) Ticket, catálogo, subcuentas y menús armables
+│       ├── mesas.html            # (~204 líneas) Plano de mesas, tabs por punto y modales táctiles
+│       └── comanda.html          # (~258 líneas) Ticket, catálogo, subcuentas y menús armables
 └── static/
     ├── logomerquen.png           # Logotipo corporativo
-    └── merquenpos.ico            # Favicon del sistema
+    ├── merquenpos.ico            # Favicon del sistema
+    ├── POS/                      # CSS y JS propios cacheables por IIS
+    │   ├── css/                  # mesas.css, comanda.css
+    │   └── js/                   # mesas.js, comanda.js
+    └── vendor/                   # Dependencias locales offline (sin CDN externo)
+        ├── bootstrap/            # Bootstrap 5.3.3 (CSS y JS bundle)
+        └── fontawesome/          # Font Awesome 6.4.0 (CSS y webfonts/)
 ```
 
 ### Notas estructurales verificadas
@@ -94,7 +100,7 @@ Los siguientes archivos concentran la mayor parte de la lógica y la interfaz:
 - **Restricción de frontend:** No introducir frameworks JS pesados (React, Vue, Angular, etc.) ni pipelines de compilación (Node, npm, Vite, Webpack). El proyecto se despliega directamente en Windows Server/IIS sin paso de build JS.
 - **Configuración agnóstica por entorno (multi-hotel):** Prohibido hardcodear `SECRET_KEY`, credenciales de SQL Server, nombres de base de datos, IPs o dominios de clientes en código fuente o plantillas. Toda parametrización por hotel se inyecta desde `.env`:
   - Servidor y seguridad: `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_SECRET_KEY`, `DJANGO_LOG_LEVEL` (opcional, por defecto `INFO`).
-  - Base de datos: `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_DRIVER`, `DB_CONN_MAX_AGE`.
+  - Base de datos y rendimiento: `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_DRIVER`, `DB_CONN_MAX_AGE`, `CATALOG_CACHE_TTL` (por defecto `120` s; `0` desactiva el caché de catálogo).
 - **Validación de secretos en producción:** Con `DJANGO_DEBUG=False`, `MerquenPOS/settings.py` lanza `ImproperlyConfigured` si `DJANGO_SECRET_KEY` está vacía o conserva los placeholders de desarrollo (`django-insecure-dev-key-change-me` o `escribe_aqui_una_clave_secreta_para_produccion`).
 - **Higiene de entorno:** Toda variable de entorno nueva debe documentarse inmediatamente en `.env.example`. El archivo `.env` real **nunca** se versiona y debe permanecer siempre en `.gitignore`.
 - **Cookies en LAN sin SSL:** Actualmente `SESSION_COOKIE_SECURE = False` y `CSRF_COOKIE_SECURE = False` para operación en redes LAN HTTP internas, manteniendo `SESSION_COOKIE_HTTPONLY = True`, `SESSION_COOKIE_SAMESITE = 'Lax'`, `CSRF_COOKIE_SAMESITE = 'Lax'`, `SECURE_CONTENT_TYPE_NOSNIFF = True`, `X_FRAME_OPTIONS = 'DENY'`, `SESSION_COOKIE_AGE = 14400` (4 h) y `SESSION_SAVE_EVERY_REQUEST = True`.
