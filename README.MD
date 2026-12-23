@@ -40,7 +40,7 @@ MerquenPOS/
 │   ├── views.py         # Vistas y endpoints API JSON para mesas, tickets y menús
 │   ├── urls.py          # Rutas del módulo POS
 │   └── tests.py         # Suite de pruebas unitarias y de seguridad
-├── static/              # Recursos estáticos (logos, iconos)
+├── static/              # Recursos estáticos locales (logos, POS CSS/JS y vendor Bootstrap/Font Awesome)
 ├── templates/           # Plantillas HTML responsivas
 │   ├── login.html       # Pantalla de acceso táctil
 │   └── POS/
