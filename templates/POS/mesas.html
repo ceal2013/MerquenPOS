@@ -160,8 +160,11 @@
                                 {% for mesa in punto.mesas %}
                                     <div class="col">
                                         <div class="mesa-card estado-{{ mesa.estado }}" 
+                                             data-punto="{{ punto.codigo }}"
                                              data-numero="{{ mesa.numero }}"
-                                             onclick="handleMesaCardClick('{{ punto.codigo }}', '{{ mesa.numero }}', {{ mesa.bloqueada|yesno:"true,false" }}, '{{ mesa.usuarioBloqueo|escapejs }}', '{{ mesa.estado }}')">
+                                             data-bloqueada="{{ mesa.bloqueada|yesno:'true,false' }}"
+                                             data-usuario-bloqueo="{{ mesa.usuarioBloqueo }}"
+                                             data-estado="{{ mesa.estado }}">
                                             
                                             {% if mesa.bloqueada %}
                                                 <div class="bloqueo-badge" title="Bloqueada por {{ mesa.usuarioBloqueo }}">
@@ -235,7 +238,7 @@
                         
                         <div class="col-4"><button type="button" class="btn btn-tecla tecla-borrar w-100" onclick="borrarNumero()"><i class="fa-solid fa-delete-left"></i></button></div>
                         <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumero('0')">0</button></div>
-                        <div class="col-4"><button type="button" class="btn btn-tecla tecla-aceptar w-100" onclick="confirmarYEnviar()"><i class="fa-solid fa-check"></i></button></div>
+                        <div class="col-4"><button type="button" id="btn-aceptar-cubiertos" class="btn btn-tecla tecla-aceptar w-100" onclick="confirmarYEnviar()"><i class="fa-solid fa-check"></i></button></div>
                     </div>
                     
                     <button type="button" class="btn btn-outline-secondary w-100 mt-3 fw-bold" data-bs-dismiss="modal">Cancelar</button>
@@ -261,7 +264,7 @@
                         <button type="button" class="btn btn-primary btn-lg fw-bold" onclick="seguirAtendiendo()">
                             <i class="fa-solid fa-arrow-right me-2"></i>Seguir Atendiendo
                         </button>
-                        <button type="button" class="btn btn-outline-danger fw-bold" onclick="confirmarAnulacion()">
+                        <button type="button" id="btn-confirmar-anular-mesa" class="btn btn-outline-danger fw-bold" onclick="confirmarAnulacion()">
                             <i class="fa-solid fa-ban me-2"></i>Anular Mesa
                         </button>
                         <button type="button" class="btn btn-light mt-2" data-bs-dismiss="modal">Cancelar</button>
@@ -271,6 +274,8 @@
         </div>
     </div>
 
+
+    <div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 1090;" id="toast-container-mesas"></div>
 
     <footer class="footer-corporativo text-center">
         <div class="container">
@@ -289,7 +294,42 @@
         let modalAnularObj;
         let refreshIntervalId = null;
         let valorActual = "";
+        let enviandoCubiertos = false;
+        let anulandoMesa = false;
         const display = document.getElementById('displayCubiertos');
+
+        function mostrarToast(mensaje, tipo = 'danger') {
+            const container = document.getElementById('toast-container-mesas');
+            if (!container) return;
+
+            const bgClass = tipo === 'success' ? 'text-bg-success' : (tipo === 'warning' ? 'text-bg-warning' : 'text-bg-danger');
+            const toastEl = document.createElement('div');
+            toastEl.className = `toast align-items-center ${bgClass} border-0 shadow`;
+            toastEl.setAttribute('role', 'alert');
+            toastEl.setAttribute('aria-live', 'assertive');
+            toastEl.setAttribute('aria-atomic', 'true');
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'd-flex';
+
+            const body = document.createElement('div');
+            body.className = 'toast-body fw-semibold';
+            body.textContent = mensaje;
+
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'btn-close btn-close-white me-2 m-auto';
+            closeBtn.setAttribute('data-bs-dismiss', 'toast');
+            closeBtn.setAttribute('aria-label', 'Cerrar');
+
+            wrapper.append(body, closeBtn);
+            toastEl.appendChild(wrapper);
+            container.appendChild(toastEl);
+
+            const toast = new bootstrap.Toast(toastEl, { delay: 4000 });
+            toastEl.addEventListener('hidden.bs.toast', () => toastEl.remove());
+            toast.show();
+        }
 
         // --- INICIALIZACIÓN AL CARGAR LA PÁGINA ---
         document.addEventListener('DOMContentLoaded', function() {
@@ -301,12 +341,31 @@
             document.getElementById('modalCubiertos').addEventListener('show.bs.modal', () => clearInterval(refreshIntervalId));
             document.getElementById('modalAnularMesa').addEventListener('show.bs.modal', () => clearInterval(refreshIntervalId));
             // Reanudar el refresco cuando se cierra un modal
-            document.getElementById('modalCubiertos').addEventListener('hidden.bs.modal', startAutoRefresh);
+            document.getElementById('modalCubiertos').addEventListener('hidden.bs.modal', () => {
+                enviandoCubiertos = false;
+                const btnAceptar = document.getElementById('btn-aceptar-cubiertos');
+                if (btnAceptar) btnAceptar.disabled = false;
+                startAutoRefresh();
+            });
             document.getElementById('modalAnularMesa').addEventListener('hidden.bs.modal', startAutoRefresh);
 
             // 1. Inicializar los modales de Bootstrap para poder llamarlos desde JS
             modalCubiertosObj = new bootstrap.Modal(document.getElementById('modalCubiertos'));
             modalAnularObj = new bootstrap.Modal(document.getElementById('modalAnularMesa'));
+
+            // Delegación segura de clic sobre tarjetas de mesa (evita onclick interpolado)
+            const tabContent = document.getElementById('puntosVentaTabContent');
+            tabContent.addEventListener('click', function (event) {
+                const card = event.target.closest('.mesa-card');
+                if (!card || !tabContent.contains(card)) return;
+                handleMesaCardClick(
+                    card.dataset.punto || '',
+                    card.dataset.numero || '',
+                    card.dataset.bloqueada === 'true',
+                    card.dataset.usuarioBloqueo || '',
+                    card.dataset.estado || 'libre'
+                );
+            });
 
             // 2. Lógica de carga dinámica para las pestañas (SE ADJUNTA EL LISTENER PRIMERO)
             const tabContainer = document.getElementById('puntosVentaTab');
@@ -329,22 +388,28 @@
                 const mesasContainer = panel.querySelector('.mesas-container');
 
                 // Hacemos la llamada a la API para obtener las mesas
-                fetch(`/pos/api/mesas/${puntoCodigo}/`)
+                fetch(`/pos/api/mesas/${encodeURIComponent(puntoCodigo)}/`)
                     .then(response => {
                         if (!response.ok) throw new Error('Error de red al cargar las mesas.');
                         return response.json();
                     })
                     .then(data => {
-                        // Limpiamos el spinner de carga
-                        mesasContainer.innerHTML = '';
+                        mesasContainer.replaceChildren();
 
-                        if (data.mesas.length === 0) {
-                            mesasContainer.innerHTML = '<div class="col-12 text-center py-5"><p class="text-muted">No hay mesas configuradas en este sector.</p></div>';
+                        if (!data.mesas || data.mesas.length === 0) {
+                            const emptyCol = document.createElement('div');
+                            emptyCol.className = 'col-12 text-center py-5';
+                            const emptyText = document.createElement('p');
+                            emptyText.className = 'text-muted';
+                            emptyText.textContent = 'No hay mesas configuradas en este sector.';
+                            emptyCol.appendChild(emptyText);
+                            mesasContainer.appendChild(emptyCol);
                         } else {
+                            const fragment = document.createDocumentFragment();
                             data.mesas.forEach(mesa => {
-                                const cardHTML = createMesaCardHTML(mesa, puntoCodigo);
-                                mesasContainer.insertAdjacentHTML('beforeend', cardHTML);
+                                fragment.appendChild(createMesaCardElement(mesa, puntoCodigo));
                             });
+                            mesasContainer.appendChild(fragment);
                         }
 
                         // Marcamos la pestaña como cargada para no volver a pedir los datos
@@ -352,7 +417,13 @@
                     })
                     .catch(error => {
                         console.error('Error en la petición AJAX:', error);
-                        mesasContainer.innerHTML = '<div class="col-12"><p class="text-center text-danger w-100 py-5">No se pudieron cargar las mesas. Intente de nuevo.</p></div>';
+                        const errCol = document.createElement('div');
+                        errCol.className = 'col-12';
+                        const errText = document.createElement('p');
+                        errText.className = 'text-center text-danger w-100 py-5';
+                        errText.textContent = 'No se pudieron cargar las mesas. Intente de nuevo.';
+                        errCol.appendChild(errText);
+                        mesasContainer.replaceChildren(errCol);
                     });
             });
 
@@ -393,15 +464,16 @@
         }
 
         function refreshActiveTabData(puntoCodigo) {
-            fetch(`/pos/api/mesas/${puntoCodigo}/`)
+            fetch(`/pos/api/mesas/${encodeURIComponent(puntoCodigo)}/`)
                 .then(response => {
                     if (!response.ok) throw new Error('Error de red al refrescar mesas.');
                     return response.json();
                 })
                 .then(data => {
                     const panel = document.querySelector(`#panel-${puntoCodigo}`);
+                    if (!panel) return;
                     const mesasContainer = panel.querySelector('.mesas-container');
-                    updateMesasInDOM(mesasContainer, data.mesas, puntoCodigo);
+                    updateMesasInDOM(mesasContainer, data.mesas || [], puntoCodigo);
                 })
                 .catch(error => {
                     console.error(`Error durante auto-refresco para punto ${puntoCodigo}:`, error);
@@ -419,19 +491,15 @@
 
             nuevasMesas.forEach(mesa => {
                 const colExistente = mesasActuales.get(mesa.numero);
-                const nuevaCardHTML = createMesaCardHTML(mesa, puntoCodigo);
+                const nuevaCol = createMesaCardElement(mesa, puntoCodigo);
 
                 if (colExistente) {
-                    // Compara el HTML nuevo con el existente para evitar parpadeos innecesarios.
-                    // CORRECCIÓN: Se usa outerHTML para comparar y reemplazar el nodo completo (<div class="col">),
-                    // evitando la anidación que rompía el layout de la grilla.
-                    if (colExistente.outerHTML.trim() !== nuevaCardHTML.trim()) {
-                        colExistente.outerHTML = nuevaCardHTML;
+                    if (colExistente.outerHTML !== nuevaCol.outerHTML) {
+                        colExistente.replaceWith(nuevaCol);
                     }
                     mesasActuales.delete(mesa.numero); // Marcar como procesada
                 } else {
-                    // Si la mesa es nueva, la añade al final.
-                    container.insertAdjacentHTML('beforeend', nuevaCardHTML);
+                    container.appendChild(nuevaCol);
                 }
             });
 
@@ -439,84 +507,118 @@
             mesasActuales.forEach(col => col.remove());
         }
 
-        function escapeHtml(str) {
-            if (str === null || str === undefined) return '';
-            return String(str)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
-        }
+        function createMesaCardElement(mesa, puntoCodigo) {
+            const col = document.createElement('div');
+            col.className = 'col';
 
-        function createMesaCardHTML(mesa, puntoCodigo) {
-            const garzon = escapeHtml(mesa.nombreGarzon || 'Ocupada');
-            const usuarioBloqueoAttr = escapeHtml((mesa.usuarioBloqueo || '').replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
-            const usuarioBloqueoTitle = escapeHtml(mesa.usuarioBloqueo || '');
-            const numeroSafe = escapeHtml(mesa.numero);
-            const estadoSafe = escapeHtml(mesa.estado);
-            const puntoSafe = escapeHtml(puntoCodigo);
-            const onclickAction = `handleMesaCardClick('${puntoSafe}', '${numeroSafe}', ${Boolean(mesa.bloqueada)}, '${usuarioBloqueoAttr}', '${estadoSafe}')`;
-            const bloqueoBadge = mesa.bloqueada ? `<div class="bloqueo-badge" title="Bloqueada por ${usuarioBloqueoTitle}"><i class="fa-solid fa-lock"></i></div>` : '';
-            const estadoContenido = mesa.estado === 'libre'
-                ? `<p class="mesa-estado-texto" style="opacity: 0.7;">LIBRE</p>`
-                : `<div class="mesa-estado-texto" title="Garzón: ${garzon} | Comensales: ${Number(mesa.cubiertos)}">
-                       <span><i class="fa-solid fa-clipboard-user me-1"></i> ${garzon}</span>
-                       <span><i class="fa-solid fa-utensils me-1"></i> ${Number(mesa.cubiertos)}</span>
-                   </div>
-                   <div class="mesa-tiempo"><div>${escapeHtml(mesa.fecha)}</div><div>${escapeHtml(mesa.hora)}</div></div>`;
+            const numeroTexto = mesa.numero == null ? '' : String(mesa.numero);
+            const estadoTexto = mesa.estado == null ? 'libre' : String(mesa.estado);
+            const estaBloqueada = Boolean(mesa.bloqueada);
+            const usuarioBloqueo = mesa.usuarioBloqueo == null ? '' : String(mesa.usuarioBloqueo);
 
-            return `
-                <div class="col">
-                    <div class="mesa-card estado-${estadoSafe}" data-numero="${numeroSafe}" onclick="${onclickAction}">
-                        ${bloqueoBadge}
-                        <p class="mesa-numero">${numeroSafe}</p>
-                        ${estadoContenido}
-                    </div>
-                </div>
-            `;
+            const card = document.createElement('div');
+            card.className = `mesa-card estado-${estadoTexto}`;
+            card.dataset.punto = String(puntoCodigo);
+            card.dataset.numero = numeroTexto;
+            card.dataset.bloqueada = estaBloqueada ? 'true' : 'false';
+            card.dataset.usuarioBloqueo = usuarioBloqueo;
+            card.dataset.estado = estadoTexto;
+
+            if (estaBloqueada) {
+                const badge = document.createElement('div');
+                badge.className = 'bloqueo-badge';
+                badge.title = `Bloqueada por ${usuarioBloqueo}`;
+                const lockIcon = document.createElement('i');
+                lockIcon.className = 'fa-solid fa-lock';
+                badge.appendChild(lockIcon);
+                card.appendChild(badge);
+            }
+
+            const pNum = document.createElement('p');
+            pNum.className = 'mesa-numero';
+            pNum.textContent = numeroTexto;
+            card.appendChild(pNum);
+
+            if (estadoTexto === 'libre') {
+                const pLibre = document.createElement('p');
+                pLibre.className = 'mesa-estado-texto';
+                pLibre.style.opacity = '0.7';
+                pLibre.textContent = 'LIBRE';
+                card.appendChild(pLibre);
+            } else {
+                const garzon = mesa.nombreGarzon ? String(mesa.nombreGarzon) : 'Ocupada';
+                const cubiertos = Number(mesa.cubiertos) || 0;
+
+                const divEstado = document.createElement('div');
+                divEstado.className = 'mesa-estado-texto';
+                divEstado.title = `Garzón: ${garzon} | Comensales: ${cubiertos}`;
+
+                const spanGarzon = document.createElement('span');
+                const iconGarzon = document.createElement('i');
+                iconGarzon.className = 'fa-solid fa-clipboard-user me-1';
+                spanGarzon.append(iconGarzon, document.createTextNode(` ${garzon}`));
+
+                const spanCub = document.createElement('span');
+                const iconCub = document.createElement('i');
+                iconCub.className = 'fa-solid fa-utensils me-1';
+                spanCub.append(iconCub, document.createTextNode(` ${cubiertos}`));
+
+                divEstado.append(spanGarzon, spanCub);
+
+                const divTiempo = document.createElement('div');
+                divTiempo.className = 'mesa-tiempo';
+                const divFecha = document.createElement('div');
+                divFecha.textContent = mesa.fecha == null ? '' : String(mesa.fecha);
+                const divHora = document.createElement('div');
+                divHora.textContent = mesa.hora == null ? '' : String(mesa.hora);
+                divTiempo.append(divFecha, divHora);
+
+                card.append(divEstado, divTiempo);
+            }
+
+            col.appendChild(card);
+            return col;
         }
 
         // --- LÓGICA DE INTERACCIÓN CON MESAS ---
         function handleMesaCardClick(punto, numero, estaBloqueada, usuarioBloqueo, estadoVisual) {
-            // Esta función unificada maneja el clic en cualquier tarjeta de mesa.
-
             // CASO 1: La mesa está bloqueada por el sistema de escritorio.
-            // REGLA: Si la mesa está bloqueada (booleano true), no dejar entrar.
             if (estaBloqueada === true) {
-                alert("MESA OCUPADA\nEsta mesa está siendo utilizada por: " + usuarioBloqueo);
+                mostrarToast(`MESA OCUPADA: siendo utilizada por ${usuarioBloqueo || 'otro usuario'}.`, 'warning');
                 return;
             }
 
             // CASO 2: La mesa está libre.
             if (estadoVisual === 'libre') {
-                // Muestra el Modal de Cubiertos para abrir la mesa.
-                document.getElementById('formCubiertos').action = `/pos/mesa/${punto}/${numero}/`;
-                document.getElementById('lbl-mesa-modal').innerText = numero;
+                document.getElementById('formCubiertos').action = `/pos/mesa/${encodeURIComponent(punto)}/${encodeURIComponent(numero)}/`;
+                document.getElementById('lbl-mesa-modal').textContent = numero;
                 valorActual = ""; 
                 actualizarPantalla();
                 modalCubiertosObj.show();
             } 
             // CASO 3: La mesa está ocupada o impresa.
             else {
-                // Consultamos por API si tiene productos o es una "mesa fantasma".
-                fetch(`/pos/api/mesa/verificar/${punto}/${numero}/`)
-                    .then(res => res.json())
+                fetch(`/pos/api/mesa/verificar/${encodeURIComponent(punto)}/${encodeURIComponent(numero)}/`)
+                    .then(async res => {
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                            throw new Error(data.message || data.error || 'No se pudo verificar el estado de la mesa.');
+                        }
+                        return data;
+                    })
                     .then(data => {
                         if (data.vacia) {
-                            // Está vacía: Preparamos y abrimos el Modal de Anulación.
-                            document.getElementById('lbl-mesa-anular').innerText = numero;
+                            document.getElementById('lbl-mesa-anular').textContent = numero;
                             document.getElementById('hdn-folio-anular').value = data.folio;
                             document.getElementById('hdn-url-seguir').value = data.url_comanda;
                             modalAnularObj.show();
                         } else {
-                            // Tiene productos: Vamos directo a la comanda.
                             window.location.href = data.url_comanda;
                         }
                     })
                     .catch(error => {
                         console.error("Error al verificar la mesa:", error);
-                        alert("Error de red al verificar el estado de la mesa. Intente nuevamente.");
+                        mostrarToast(error.message || "Error de red al verificar el estado de la mesa.");
                     });
             }
         }
@@ -527,10 +629,14 @@
         }
 
         function confirmarAnulacion() {
-            let folio = document.getElementById('hdn-folio-anular').value;
-            // Se extrae el token CSRF del formulario oculto de cubiertos
-            let token = document.querySelector('[name=csrfmiddlewaretoken]').value;
-            
+            if (anulandoMesa) return;
+            const folio = document.getElementById('hdn-folio-anular').value;
+            const token = document.querySelector('[name=csrfmiddlewaretoken]').value;
+            const btnAnular = document.getElementById('btn-confirmar-anular-mesa');
+
+            anulandoMesa = true;
+            if (btnAnular) btnAnular.disabled = true;
+
             fetch('/pos/api/mesa/anular/', {
                 method: 'POST',
                 headers: {
@@ -538,22 +644,30 @@
                     'X-CSRFToken': token
                 },
                 body: JSON.stringify({ folio: folio })
-            }).then(response => {
-                if (response.ok) {
-                    window.location.reload(); // Recarga la pantalla para mostrar la mesa libre inmediatamente
+            })
+            .then(async response => {
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || data.status !== 'ok') {
+                    throw new Error(data.message || 'No se pudo anular la mesa.');
                 }
+                window.location.reload();
+            })
+            .catch(error => {
+                mostrarToast(error.message || 'Error de red al anular la mesa.');
+            })
+            .finally(() => {
+                anulandoMesa = false;
+                if (btnAnular) btnAnular.disabled = false;
             });
         }
 
         // --- FUNCIONES DEL TECLADO NUMÉRICO (MODAL CUBIERTOS) ---
         function actualizarPantalla() { 
-            display.innerText = valorActual === "" ? "" : valorActual; 
+            display.textContent = valorActual === "" ? "" : valorActual; 
         }
         
         function agregarNumero(num) {
-            // Evitar que el primer número sea 0
             if (valorActual === "" && num === "0") return;
-            // Limitar a 3 dígitos (999 cubiertos máximo)
             if (valorActual.length >= 3) return;
             
             valorActual += num;
@@ -561,19 +675,21 @@
         }
 
         function borrarNumero() {
-            // Elimina el último caracter del string
             valorActual = valorActual.slice(0, -1);
             actualizarPantalla();
         }
 
         function confirmarYEnviar() {
-            // Validación básica antes de enviar
-            if (valorActual === "" || parseInt(valorActual) === 0) {
-                alert("Debe ingresar al menos 1 cubierto.");
+            if (enviandoCubiertos) return;
+            if (valorActual === "" || parseInt(valorActual, 10) === 0) {
+                mostrarToast("Debe ingresar al menos 1 cubierto.", 'warning');
                 return;
             }
             
-            // Inyecta el valor en el input oculto y envía el formulario a Django
+            enviandoCubiertos = true;
+            const btnAceptar = document.getElementById('btn-aceptar-cubiertos');
+            if (btnAceptar) btnAceptar.disabled = true;
+
             document.getElementById('inputCubiertos').value = valorActual;
             document.getElementById('formCubiertos').submit();
         }
