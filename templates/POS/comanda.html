@@ -150,12 +150,12 @@
                 </div>
                 <div class="row g-2">
                     <div class="col-6">
-                        <button class="btn btn-danger w-100 py-3 fw-bold fs-5" onclick="accionarCierre()">
+                        <button id="btn-regresar-comanda" class="btn btn-danger w-100 py-3 fw-bold fs-5" onclick="accionarCierre()">
                             <i class="fa-solid fa-arrow-left me-2"></i>Regresar
                         </button>
                     </div>
                     <div class="col-6">
-                        <button class="btn btn-success w-100 py-3 fw-bold fs-5" onclick="accionarCierre()">
+                        <button id="btn-confirmar-comanda" class="btn btn-success w-100 py-3 fw-bold fs-5" onclick="accionarCierre()">
                             <i class="fa-solid fa-check-double me-2"></i>Confirmar
                         </button>
                     </div>
@@ -192,7 +192,10 @@
                 <div id="grid-familias" class="row row-cols-3 row-cols-md-4 row-cols-xl-5 g-3">
                     {% for f in familias %}
                     <div class="col">
-                        <button class="btn-pos btn-familia w-100" onclick="cargarGrupos('{{ punto }}', '{{ f.clase }}', '{{ f.nombre|escapejs }}')">
+                        <button class="btn-pos btn-familia w-100"
+                                data-punto="{{ punto }}"
+                                data-clase="{{ f.clase }}"
+                                data-nombre="{{ f.nombre }}">
                             {{ f.nombre }}
                         </button>
                     </div>
@@ -236,7 +239,7 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="button" class="btn btn-success fw-bold" onclick="guardarNota()"><i class="fa-solid fa-check me-2"></i>Guardar Nota</button>
+                    <button type="button" id="btn-guardar-nota" class="btn btn-success fw-bold" onclick="guardarNota()"><i class="fa-solid fa-check me-2"></i>Guardar Nota</button>
                 </div>
             </div>
         </div>
@@ -267,7 +270,7 @@
                         
                         <div class="col-4"><button type="button" class="btn btn-tecla tecla-borrar w-100" onclick="borrarNumeroCubierto()"><i class="fa-solid fa-delete-left"></i></button></div>
                         <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumeroCubierto('0')">0</button></div>
-                        <div class="col-4"><button type="button" class="btn btn-tecla tecla-aceptar w-100" onclick="confirmarCubiertos()"><i class="fa-solid fa-check"></i></button></div>
+                        <div class="col-4"><button type="button" id="btn-aceptar-cubiertos" class="btn btn-tecla tecla-aceptar w-100" onclick="confirmarCubiertos()"><i class="fa-solid fa-check"></i></button></div>
                     </div>
                     
                     <button type="button" class="btn btn-outline-secondary w-100 mt-3 fw-bold" data-bs-dismiss="modal">Cancelar</button>
@@ -331,6 +334,8 @@
         </div>
     </div>
     
+    <div class="toast-container position-fixed bottom-0 start-50 translate-middle-x p-3" style="z-index: 1090;" id="toast-container-comanda"></div>
+
     {{ consumos_previos|json_script:"consumos-data" }}
     {{ cuentas_activas|json_script:"cuentas-data" }}
 
@@ -340,15 +345,93 @@
         let claseActiva = ''; 
         let nombreFamiliaActiva = '';
         let multiplicadorActivo = 1; 
+        let comandandoEnCurso = false;
+        let confirmandoMenu = false;
+        let creandoCuenta = false;
+        let actualizandoCubiertos = false;
+        let guardandoNota = false;
+        let moviendoProducto = false;
 
-        function escapeHtml(str) {
-            if (str === null || str === undefined) return '';
-            return String(str)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
+        function mostrarToast(mensaje, tipo = 'danger') {
+            const container = document.getElementById('toast-container-comanda');
+            if (!container) return;
+
+            const bgClass = tipo === 'success' ? 'text-bg-success' : (tipo === 'warning' ? 'text-bg-warning' : 'text-bg-danger');
+            const toastEl = document.createElement('div');
+            toastEl.className = `toast align-items-center ${bgClass} border-0 shadow`;
+            toastEl.setAttribute('role', 'alert');
+            toastEl.setAttribute('aria-live', 'assertive');
+            toastEl.setAttribute('aria-atomic', 'true');
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'd-flex';
+
+            const body = document.createElement('div');
+            body.className = 'toast-body fw-semibold';
+            body.textContent = mensaje;
+
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'btn-close btn-close-white me-2 m-auto';
+            closeBtn.setAttribute('data-bs-dismiss', 'toast');
+            closeBtn.setAttribute('aria-label', 'Cerrar');
+
+            wrapper.append(body, closeBtn);
+            toastEl.appendChild(wrapper);
+            container.appendChild(toastEl);
+
+            const toast = new bootstrap.Toast(toastEl, { delay: 4000 });
+            toastEl.addEventListener('hidden.bs.toast', () => toastEl.remove());
+            toast.show();
+        }
+
+        async function parseJsonResponse(res, requireOkStatus = true) {
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || (requireOkStatus && data.status !== 'ok')) {
+                throw new Error(data.message || data.error || 'Error de comunicación con el servidor.');
+            }
+            return data;
+        }
+
+        function crearBotonProducto(p, clase, grupo) {
+            const col = document.createElement('div');
+            col.className = 'col';
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn-pos btn-producto w-100';
+
+            const content = document.createElement('div');
+            const nombreSpan = document.createElement('span');
+            nombreSpan.className = 'd-block mb-1';
+            nombreSpan.textContent = p.nombre == null ? '' : String(p.nombre);
+
+            const precioBadge = document.createElement('span');
+            precioBadge.className = 'badge bg-success';
+            precioBadge.textContent = `$${Number(p.precio)}`;
+
+            content.append(nombreSpan, precioBadge);
+            if (p.es_menu) {
+                const menuBadge = document.createElement('span');
+                menuBadge.className = 'badge bg-primary mt-1 ms-1';
+                menuBadge.textContent = 'MENÚ';
+                content.appendChild(menuBadge);
+            }
+
+            btn.appendChild(content);
+            btn.addEventListener('click', () => {
+                agregarAlTicket(
+                    String(p.codigo),
+                    String(p.nombre),
+                    Number(p.precio),
+                    String(clase),
+                    String(grupo),
+                    Boolean(p.es_menu)
+                );
+            });
+
+            col.appendChild(btn);
+            return col;
         }
 
         function getCookie(name) {
@@ -418,6 +501,13 @@
                 menuPadreEditando = null;
             });
 
+            const gridFamilias = document.getElementById('grid-familias');
+            gridFamilias.addEventListener('click', function (event) {
+                const btn = event.target.closest('.btn-familia');
+                if (!btn || !gridFamilias.contains(btn)) return;
+                cargarGrupos(btn.dataset.punto || '', btn.dataset.clase || '', btn.dataset.nombre || '');
+            });
+
             const searchInput = document.getElementById('input-buscar-producto');
             const clearSearchBtn = document.getElementById('btn-limpiar-busqueda');
             searchInput.addEventListener('input', handleSearchInput);
@@ -446,27 +536,27 @@
 
         function performSearch(term) {
             const punto = '{{ punto }}';
-            fetch(`/pos/api/productos/buscar/?q=${encodeURIComponent(term)}&punto=${punto}`)
-                .then(res => res.json())
+            fetch(`/pos/api/productos/buscar/?q=${encodeURIComponent(term)}&punto=${encodeURIComponent(punto)}`)
+                .then(res => parseJsonResponse(res, false))
                 .then(data => {
                     const gridProductos = document.getElementById('grid-productos');
-                    let html = '';
+                    gridProductos.replaceChildren();
                     if (data.productos && data.productos.length > 0) {
+                        const fragment = document.createDocumentFragment();
                         data.productos.forEach(p => {
-                            const nombreEscapado = escapeHtml(p.nombre.replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
-                            const esMenuBadge = p.es_menu ? `<span class="badge bg-primary mt-1">MENÚ</span>` : '';
-                            html += `
-                            <div class="col">
-                                <button class="btn-pos btn-producto w-100" onclick="agregarAlTicket('${escapeHtml(p.codigo)}', '${nombreEscapado}', ${Number(p.precio)}, '${escapeHtml(p.clase)}', '${escapeHtml(p.grupo)}', ${Boolean(p.es_menu)})">
-                                    <div><span class="d-block mb-1">${escapeHtml(p.nombre)}</span><span class="badge bg-success">$${Number(p.precio)}</span>${esMenuBadge}</div>
-                                </button>
-                            </div>`;
+                            fragment.appendChild(crearBotonProducto(p, p.clase, p.grupo));
                         });
+                        gridProductos.appendChild(fragment);
                     } else {
-                        html = `<div class="col-12 text-center text-muted mt-5">No se encontraron productos para "${escapeHtml(term)}".</div>`;
+                        const emptyCol = document.createElement('div');
+                        emptyCol.className = 'col-12 text-center text-muted mt-5';
+                        emptyCol.textContent = `No se encontraron productos para "${term}".`;
+                        gridProductos.appendChild(emptyCol);
                     }
-                    gridProductos.innerHTML = html;
                     cambiarNivel('productos', `Resultados para: "${term}"`);
+                })
+                .catch(err => {
+                    mostrarToast(err.message || 'No se pudo realizar la búsqueda.');
                 });
         }
 
@@ -481,36 +571,46 @@
         function cargarGrupos(punto, clase, nombreFamilia) {
             claseActiva = clase; 
             nombreFamiliaActiva = nombreFamilia;
-            fetch(`/pos/api/grupos/${punto}/${clase}/`)
-                .then(response => response.json())
+            fetch(`/pos/api/grupos/${encodeURIComponent(punto)}/${encodeURIComponent(clase)}/`)
+                .then(response => parseJsonResponse(response, false))
                 .then(data => {
-                    let html = '';
-                    data.grupos.forEach(g => {
-                        const nombreGrupoEscapado = escapeHtml(g.nombre.replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
-                        html += `<div class="col"><button class="btn-pos btn-grupo w-100" onclick="cargarProductos('${escapeHtml(punto)}', '${escapeHtml(clase)}', '${escapeHtml(g.grupo)}', '${nombreGrupoEscapado}')">${escapeHtml(g.nombre)}</button></div>`;
+                    const gridGrupos = document.getElementById('grid-grupos');
+                    const fragment = document.createDocumentFragment();
+                    (data.grupos || []).forEach(g => {
+                        const col = document.createElement('div');
+                        col.className = 'col';
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'btn-pos btn-grupo w-100';
+                        btn.textContent = g.nombre == null ? '' : String(g.nombre);
+                        btn.addEventListener('click', () => {
+                            cargarProductos(punto, clase, String(g.grupo), String(g.nombre));
+                        });
+                        col.appendChild(btn);
+                        fragment.appendChild(col);
                     });
-                    document.getElementById('grid-grupos').innerHTML = html;
+                    gridGrupos.replaceChildren(fragment);
                     cambiarNivel('grupos', nombreFamilia);
+                })
+                .catch(err => {
+                    mostrarToast(err.message || 'No se pudieron cargar los grupos.');
                 });
         }
 
         function cargarProductos(punto, clase, grupo, nombreGrupo) {
-            fetch(`/pos/api/productos/${punto}/${clase}/${grupo}/`)
-                .then(response => response.json())
+            fetch(`/pos/api/productos/${encodeURIComponent(punto)}/${encodeURIComponent(clase)}/${encodeURIComponent(grupo)}/`)
+                .then(response => parseJsonResponse(response, false))
                 .then(data => {
-                    let html = '';
-                    data.productos.forEach(p => {
-                        const nombreEscapado = escapeHtml(p.nombre.replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
-                        const esMenuBadge = p.es_menu ? `<span class="badge bg-primary mt-1">MENÚ</span>` : '';
-                        html += `
-                        <div class="col">
-                            <button class="btn-pos btn-producto w-100" onclick="agregarAlTicket('${escapeHtml(p.codigo)}', '${nombreEscapado}', ${Number(p.precio)}, '${escapeHtml(clase)}', '${escapeHtml(grupo)}', ${Boolean(p.es_menu)})">
-                                <div><span class="d-block mb-1">${escapeHtml(p.nombre)}</span><span class="badge bg-success">$${Number(p.precio)}</span>${esMenuBadge}</div>
-                            </button>
-                        </div>`;
+                    const gridProductos = document.getElementById('grid-productos');
+                    const fragment = document.createDocumentFragment();
+                    (data.productos || []).forEach(p => {
+                        fragment.appendChild(crearBotonProducto(p, clase, grupo));
                     });
-                    document.getElementById('grid-productos').innerHTML = html;
+                    gridProductos.replaceChildren(fragment);
                     cambiarNivel('productos', `${nombreFamiliaActiva} > ${nombreGrupo}`);
+                })
+                .catch(err => {
+                    mostrarToast(err.message || 'No se pudieron cargar los productos.');
                 });
         }
 
@@ -559,14 +659,30 @@
 
         // --- LÓGICA DE TICKET Y CUENTAS ---
         function dibujarTabsCuentas() {
-            let contenedor = document.getElementById('tabs-cuentas');
-            contenedor.innerHTML = '';
+            const contenedor = document.getElementById('tabs-cuentas');
+            contenedor.replaceChildren();
             
             cuentasActivas.forEach(cta => {
-                let isActive = (cta === cuentaVisible) ? 'btn-primary' : 'btn-outline-primary';
-                contenedor.innerHTML += `<button class="btn ${isActive} fw-bold px-4 rounded-pill" onclick="cambiarCuentaVisible('${cta}')">Cuenta ${cta}</button>`;
+                const isActive = (cta === cuentaVisible) ? 'btn-primary' : 'btn-outline-primary';
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `btn ${isActive} fw-bold px-4 rounded-pill`;
+                btn.textContent = `Cuenta ${cta}`;
+                btn.addEventListener('click', () => cambiarCuentaVisible(cta));
+                contenedor.appendChild(btn);
             });
-            contenedor.innerHTML += `<button class="btn btn-success fw-bold rounded-pill px-3" onclick="crearCuentaExtra()" title="Crear Cuenta Extra"><i class="fa-solid fa-plus"></i></button>`;
+
+            const btnAgregar = document.createElement('button');
+            btnAgregar.type = 'button';
+            btnAgregar.id = 'btn-crear-cuenta-extra';
+            btnAgregar.className = 'btn btn-success fw-bold rounded-pill px-3';
+            btnAgregar.title = 'Crear Cuenta Extra';
+            btnAgregar.disabled = creandoCuenta;
+            const iconPlus = document.createElement('i');
+            iconPlus.className = 'fa-solid fa-plus';
+            btnAgregar.appendChild(iconPlus);
+            btnAgregar.addEventListener('click', () => crearCuentaExtra(btnAgregar));
+            contenedor.appendChild(btnAgregar);
         }
 
         function cambiarCuentaVisible(numCuenta) {
@@ -575,28 +691,53 @@
             renderizarTicket();   
         }
 
-        function crearCuentaExtra() {
+        function crearCuentaExtra(btnEl) {
+            if (creandoCuenta) return;
             if (comanda.length === 0) {
-                alert("Debe cargar al menos un producto en la cuenta actual antes de crear sub-cuentas.");
+                mostrarToast("Debe cargar al menos un producto en la cuenta actual antes de crear sub-cuentas.", 'warning');
                 return;
             }
+            creandoCuenta = true;
+            if (btnEl) btnEl.disabled = true;
+
             fetch('/pos/api/ticket/cuenta_extra/', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrftoken},
                 body: JSON.stringify({ folio: '{{ folio }}' })
             })
-            .then(res => res.json())
+            .then(res => parseJsonResponse(res, true))
             .then(data => {
-                if (data.status === 'ok') {
-                    cuentasActivas.push(data.nueva_cuenta);
-                    cambiarCuentaVisible(data.nueva_cuenta); 
+                const nuevaCuenta = String(data.nueva_cuenta);
+                if (!cuentasActivas.includes(nuevaCuenta)) {
+                    cuentasActivas.push(nuevaCuenta);
                 }
+                cambiarCuentaVisible(nuevaCuenta);
+            })
+            .catch(err => {
+                mostrarToast(err.message || 'No se pudo crear la sub-cuenta.');
+            })
+            .finally(() => {
+                creandoCuenta = false;
+                const btnActual = document.getElementById('btn-crear-cuenta-extra');
+                if (btnActual) btnActual.disabled = false;
             });
+        }
+
+        function crearBotonAccion(btnClass, iconClass, title, onClick) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = btnClass;
+            btn.title = title;
+            const icon = document.createElement('i');
+            icon.className = iconClass;
+            btn.appendChild(icon);
+            btn.addEventListener('click', () => onClick(btn));
+            return btn;
         }
 
         function renderizarTicket() {
             const tbody = document.getElementById('tbody-ticket');
-            tbody.innerHTML = '';
+            tbody.replaceChildren();
             let totalCuentaActiva = 0;
 
             comanda.forEach((item, index) => {
@@ -605,11 +746,6 @@
                 totalCuentaActiva += (item.precio * item.cantidad);
                 const subtotalLinea = item.precio * item.cantidad;
         
-                // Botón para mover producto entre cuentas (solo para padres comandados)
-                let btnMover = (cuentasActivas.length > 1 && item.estado === 'guardado' && !item.es_hijo) 
-                    ? `<button class="btn btn-sm btn-info text-white btn-accion-linea ms-1" onclick="abrirModalMover(${index})" title="Mover a otra cuenta"><i class="fa-solid fa-arrow-right-arrow-left"></i></button>` : '';
-
-                // === LÓGICA DE BOTÓN [+] DINÁMICO ===
                 const esPadreMenu = (item.menu === '1' && !item.es_hijo);
                 let mostrarBotonMas = false;
 
@@ -617,7 +753,6 @@
                     const opcionesRequeridas = item.cantidad * item.total_categorias;
                     let opcionesActuales = 0;
 
-                    // Contar cuántas opciones hijas tiene este menú actualmente
                     comanda.forEach(hijo => {
                         if (hijo.es_hijo) {
                             const esHijoDB = (item.subindice && hijo.indice === item.subindice);
@@ -628,31 +763,8 @@
                         }
                     });
 
-                    // Si le faltan opciones, se muestra el botón [+]
                     if (opcionesActuales < opcionesRequeridas) {
                         mostrarBotonMas = true;
-                    }
-                }
-
-                const btnCompletarMenu = mostrarBotonMas
-                    ? `<button class="btn btn-sm btn-success text-white btn-accion-linea ms-1" onclick="completarMenuExistente(${index})" title="Agregar opciones al menú"><i class="fa-solid fa-plus"></i></button>`
-                    : '';
-
-                let iconosHtml = '';
-                if (item.estado === 'guardado') {
-                    if (!item.es_hijo) {
-                        // Se agregó 'align-middle' al span del ícono de la impresora
-                        iconosHtml = `<span class="text-success fs-5 align-middle" title="Comandado"><i class="fa-solid fa-print"></i></span>${btnMover}${btnCompletarMenu}`;
-                    }
-                } else {
-                    if (!item.es_hijo) {
-                        iconosHtml = `${btnCompletarMenu}
-                            <button class="btn btn-sm btn-warning btn-accion-linea me-1" onclick="abrirNota(${index})" title="Agregar Nota"><i class="fa-solid fa-pencil"></i></button>
-                            <button class="btn btn-sm btn-outline-danger btn-accion-linea" onclick="borrarDelTicket(${index})"><i class="fa-solid fa-trash-can"></i></button>`;
-                    } else {
-                        iconosHtml = `
-                            <button class="btn btn-sm btn-warning btn-accion-linea me-1" onclick="abrirNota(${index})" title="Agregar Nota"><i class="fa-solid fa-pencil"></i></button>
-                            <button class="btn btn-sm btn-outline-danger btn-accion-linea" onclick="borrarDelTicket(${index})"><i class="fa-solid fa-trash-can"></i></button>`;
                     }
                 }
         
@@ -672,44 +784,118 @@
                 if (item.nota) {
                     const noteElement = document.createElement('small');
                     noteElement.className = 'nota-ticket';
-                    noteElement.innerHTML = `<i class="fa-solid fa-arrow-turn-up fa-rotate-90 me-1"></i> `;
-                    noteElement.appendChild(document.createTextNode(item.nota));
+                    const noteIcon = document.createElement('i');
+                    noteIcon.className = 'fa-solid fa-arrow-turn-up fa-rotate-90 me-1';
+                    noteElement.append(noteIcon, document.createTextNode(` ${item.nota}`));
                     tdProd.appendChild(document.createElement('br')); 
                     tdProd.appendChild(noteElement);
                 }
 
                 const tdAcciones = document.createElement('td');
                 tdAcciones.className = 'text-center text-nowrap';
-                tdAcciones.innerHTML = iconosHtml;
+
+                if (item.estado === 'guardado') {
+                    if (!item.es_hijo) {
+                        const spanPrint = document.createElement('span');
+                        spanPrint.className = 'text-success fs-5 align-middle';
+                        spanPrint.title = 'Comandado';
+                        const iconPrint = document.createElement('i');
+                        iconPrint.className = 'fa-solid fa-print';
+                        spanPrint.appendChild(iconPrint);
+                        tdAcciones.appendChild(spanPrint);
+
+                        if (cuentasActivas.length > 1) {
+                            tdAcciones.appendChild(
+                                crearBotonAccion(
+                                    'btn btn-sm btn-info text-white btn-accion-linea ms-1',
+                                    'fa-solid fa-arrow-right-arrow-left',
+                                    'Mover a otra cuenta',
+                                    () => abrirModalMover(index)
+                                )
+                            );
+                        }
+                        if (mostrarBotonMas) {
+                            tdAcciones.appendChild(
+                                crearBotonAccion(
+                                    'btn btn-sm btn-success text-white btn-accion-linea ms-1',
+                                    'fa-solid fa-plus',
+                                    'Agregar opciones al menú',
+                                    () => completarMenuExistente(index)
+                                )
+                            );
+                        }
+                    }
+                } else {
+                    if (!item.es_hijo && mostrarBotonMas) {
+                        tdAcciones.appendChild(
+                            crearBotonAccion(
+                                'btn btn-sm btn-success text-white btn-accion-linea me-1',
+                                'fa-solid fa-plus',
+                                'Agregar opciones al menú',
+                                () => completarMenuExistente(index)
+                            )
+                        );
+                    }
+                    tdAcciones.appendChild(
+                        crearBotonAccion(
+                            'btn btn-sm btn-warning btn-accion-linea me-1',
+                            'fa-solid fa-pencil',
+                            'Agregar Nota',
+                            () => abrirNota(index)
+                        )
+                    );
+                    tdAcciones.appendChild(
+                        crearBotonAccion(
+                            'btn btn-sm btn-outline-danger btn-accion-linea',
+                            'fa-solid fa-trash-can',
+                            'Eliminar',
+                            (btn) => borrarDelTicket(index, btn)
+                        )
+                    );
+                }
 
                 tr.append(tdCant, tdProd, tdPrecio, tdAcciones); 
                 tbody.appendChild(tr);
             });
             
-            document.getElementById('lbl-total').innerText = '$ ' + totalCuentaActiva.toFixed(0);
+            document.getElementById('lbl-total').textContent = '$ ' + totalCuentaActiva.toFixed(0);
         }
 
         // --- TRASPASOS Y BORRADO ---
         function abrirModalMover(index) {
-            let item = comanda[index];
+            const item = comanda[index];
             document.getElementById('mover-item-index').value = index;
-            document.getElementById('lbl-producto-mover').innerText = item.nombre;
+            document.getElementById('lbl-producto-mover').textContent = item.nombre;
             
-            let btnContainer = document.getElementById('btn-container-mover');
-            btnContainer.innerHTML = '';
+            const btnContainer = document.getElementById('btn-container-mover');
+            btnContainer.replaceChildren();
             
             cuentasActivas.forEach(cta => {
                 if (cta !== item.cuenta) {
-                    btnContainer.innerHTML += `<button class="btn btn-outline-info fw-bold py-2" onclick="confirmarMover('${cta}')">A Cuenta ${cta}</button>`;
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'btn btn-outline-info fw-bold py-2';
+                    btn.textContent = `A Cuenta ${cta}`;
+                    btn.addEventListener('click', () => confirmarMover(cta));
+                    btnContainer.appendChild(btn);
                 }
             });
             modalMoverObj.show();
         }
 
         function confirmarMover(cuentaDestino) {
+            if (moviendoProducto) return;
             const index = document.getElementById('mover-item-index').value;
             const itemPadre = comanda[index];
-            const indiceGrupo = itemPadre.indice;
+            if (!itemPadre || !itemPadre.indice) {
+                mostrarToast('No se encontró el identificador del producto para moverlo.');
+                return;
+            }
+            const indiceGrupo = String(itemPadre.indice);
+            const botones = document.querySelectorAll('#btn-container-mover button');
+
+            moviendoProducto = true;
+            botones.forEach(b => b.disabled = true);
 
             fetch('/pos/api/ticket/mover/', {
                 method: 'POST',
@@ -719,74 +905,115 @@
                     indice: indiceGrupo, 
                     cuenta_destino: cuentaDestino 
                 })
+            })
+            .then(res => parseJsonResponse(res, true))
+            .then(() => {
+                comanda.forEach(item => {
+                    if (item.indice && String(item.indice) === indiceGrupo) {
+                        item.cuenta = cuentaDestino;
+                    }
+                });
+                modalMoverObj.hide();
+                renderizarTicket();
+            })
+            .catch(err => {
+                mostrarToast(err.message || 'No se pudo mover el producto.');
+            })
+            .finally(() => {
+                moviendoProducto = false;
+                botones.forEach(b => b.disabled = false);
             });
-
-            comanda.forEach(item => {
-                if (item.indice === indiceGrupo) item.cuenta = cuentaDestino;
-            });
-            modalMoverObj.hide();
-            renderizarTicket();
         }
 
-        function borrarDelTicket(index) {
+        function borrarDelTicket(index, btnEl) {
             const itemSeleccionado = comanda[index];
+            if (!itemSeleccionado) return;
             if (itemSeleccionado.estado !== 'nuevo') {
-                alert("No se pueden borrar productos que ya han sido comandados.");
+                mostrarToast("No se pueden borrar productos que ya han sido comandados.", 'warning');
+                return;
+            }
+
+            if (itemSeleccionado.es_hijo) {
+                mostrarToast("Las opciones de un menú no se pueden borrar individualmente. Debe borrar el menú completo.", 'warning');
                 return;
             }
 
             let itemsParaBorrar = [];
+            let payload = null;
+            const esMenuPadre = itemSeleccionado.menu === '1';
 
-            if (!itemSeleccionado.es_hijo) {
+            if (esMenuPadre) {
                 const idGrupo = itemSeleccionado.indice || itemSeleccionado.frontend_group_id;
-                if (idGrupo && itemSeleccionado.menu === '1') {
-                    itemsParaBorrar = comanda.filter(item => 
-                        (item.indice && String(item.indice) === String(idGrupo)) || 
-                        (item.frontend_group_id && item.frontend_group_id === idGrupo)
-                    );
-                } else {
-                    itemsParaBorrar.push(itemSeleccionado);
-                }
+                itemsParaBorrar = idGrupo
+                    ? comanda.filter(item =>
+                        (itemSeleccionado.indice && item.indice && String(item.indice) === String(itemSeleccionado.indice)) ||
+                        (itemSeleccionado.frontend_group_id && item.frontend_group_id === itemSeleccionado.frontend_group_id)
+                    )
+                    : [itemSeleccionado];
+
+                payload = itemSeleccionado.indice
+                    ? { folio: '{{ folio }}', indice_menu: itemSeleccionado.indice }
+                    : {
+                        folio: '{{ folio }}',
+                        subindice: itemSeleccionado.subindice || null,
+                        producto: itemSeleccionado.codigo,
+                        clase: itemSeleccionado.clase,
+                        grupo: itemSeleccionado.grupo,
+                        cuenta: itemSeleccionado.cuenta,
+                        nota: itemSeleccionado.nota
+                    };
             } else {
-                alert("Las opciones de un menú no se pueden borrar individualmente. Debe borrar el menú completo.");
-                return;
+                itemsParaBorrar = [itemSeleccionado];
+                payload = {
+                    folio: '{{ folio }}',
+                    subindice: itemSeleccionado.subindice || null,
+                    producto: itemSeleccionado.codigo,
+                    clase: itemSeleccionado.clase,
+                    grupo: itemSeleccionado.grupo,
+                    cuenta: itemSeleccionado.cuenta,
+                    nota: itemSeleccionado.nota
+                };
             }
 
-            itemsParaBorrar.forEach(item => {
-                fetch('/pos/api/ticket/borrar/', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrftoken},
-                    body: JSON.stringify({
-                        folio: '{{ folio }}', producto: item.codigo, clase: item.clase,
-                        grupo: item.grupo, cuenta: item.cuenta, nota: item.nota
-                    })
-                });
-            });
+            if (btnEl) btnEl.disabled = true;
 
-            const setParaBorrar = new Set(itemsParaBorrar);
-            comanda = comanda.filter(item => !setParaBorrar.has(item));
-            renderizarTicket();
+            fetch('/pos/api/ticket/borrar/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrftoken},
+                body: JSON.stringify(payload)
+            })
+            .then(res => parseJsonResponse(res, true))
+            .then(() => {
+                const setParaBorrar = new Set(itemsParaBorrar);
+                comanda = comanda.filter(item => !setParaBorrar.has(item));
+                renderizarTicket();
+            })
+            .catch(err => {
+                mostrarToast(err.message || 'No se pudo eliminar el producto.');
+                if (btnEl) btnEl.disabled = false;
+            });
         }
 
         // --- FLUJO DE AGREGAR AL TICKET ---
         function agregarAlTicket(codigo, nombre, precio, clase, grupo, es_menu = false) {
             let cantAUsar = multiplicadorActivo;
             multiplicadorActivo = 1;
-            document.getElementById('txt-multiplicador').innerText = '1';
+            document.getElementById('txt-multiplicador').textContent = '1';
             document.getElementById('btn-multiplicador').classList.replace('btn-warning', 'btn-outline-secondary');
 
             productoPendiente = { codigo, nombre, precio, clase, grupo, cantidad: cantAUsar, es_menu };
 
             if (es_menu) {
-                fetch(`/pos/api/menu/opciones/${clase}/${grupo}/${codigo}/`)
-                .then(res => res.json())
+                fetch(`/pos/api/menu/opciones/${encodeURIComponent(clase)}/${encodeURIComponent(grupo)}/${encodeURIComponent(codigo)}/`)
+                .then(res => parseJsonResponse(res, false))
                 .then(data => {
                     if (data.sin_opciones || Object.keys(data.opciones || {}).length === 0) {
                         consultarYProcesarVariedades();
                     } else {
                         abrirModalArmarMenu(productoPendiente, data.opciones);
                     }
-                }).catch(() => consultarYProcesarVariedades());
+                })
+                .catch(() => consultarYProcesarVariedades());
             } else {
                 consultarYProcesarVariedades();
             }
@@ -796,29 +1023,50 @@
             if (!productoPendiente) return;
             const { clase, grupo, codigo, nombre } = productoPendiente;
 
-            fetch(`/pos/api/variedades/${clase}/${grupo}/${codigo}/`)
-                .then(res => res.json())
+            fetch(`/pos/api/variedades/${encodeURIComponent(clase)}/${encodeURIComponent(grupo)}/${encodeURIComponent(codigo)}/`)
+                .then(res => parseJsonResponse(res, false))
                 .then(data => {
-                if (data.variedades && data.variedades.length > 0) {
-                    abrirModalVariedades(nombre, data.variedades);
-                } else {
-                    procesarAgregadoTicket('');
-                }
-            });
+                    if (data.variedades && data.variedades.length > 0) {
+                        abrirModalVariedades(nombre, data.variedades);
+                    } else {
+                        procesarAgregadoTicket('');
+                    }
+                })
+                .catch(err => {
+                    productoPendiente = null;
+                    mostrarToast(err.message || 'No se pudieron consultar las opciones del producto.');
+                });
         }
 
         function cancelarVariedad() { productoPendiente = null; }
 
         function abrirModalVariedades(nombreProducto, variedades) {
-            document.getElementById('lbl-producto-variedad').innerText = nombreProducto;
-            let grid = document.getElementById('grid-variedades');
-            grid.innerHTML = '';
+            document.getElementById('lbl-producto-variedad').textContent = nombreProducto;
+            const grid = document.getElementById('grid-variedades');
+            grid.replaceChildren();
             
             variedades.forEach(v => {
-                grid.innerHTML += `<div class="col-6"><button class="btn btn-outline-primary w-100 py-3 fw-bold fs-6" onclick="confirmarVariedad('${v.replace(/'/g, "\\'")}')">${v}</button></div>`;
+                const col = document.createElement('div');
+                col.className = 'col-6';
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-outline-primary w-100 py-3 fw-bold fs-6';
+                btn.textContent = String(v);
+                btn.addEventListener('click', () => confirmarVariedad(String(v)));
+                col.appendChild(btn);
+                grid.appendChild(col);
             });
             
-            grid.innerHTML += `<div class="col-12 mt-3"><button class="btn btn-light w-100 py-3 fw-bold text-secondary" onclick="confirmarVariedad('')">Sin variedad predefinida</button></div>`;
+            const colSin = document.createElement('div');
+            colSin.className = 'col-12 mt-3';
+            const btnSin = document.createElement('button');
+            btnSin.type = 'button';
+            btnSin.className = 'btn btn-light w-100 py-3 fw-bold text-secondary';
+            btnSin.textContent = 'Sin variedad predefinida';
+            btnSin.addEventListener('click', () => confirmarVariedad(''));
+            colSin.appendChild(btnSin);
+            grid.appendChild(colSin);
+
             modalVariedadesObj.show();
         }
 
@@ -830,48 +1078,69 @@
         function procesarAgregadoTicket(nota) {
             if (!productoPendiente) return;
 
-            let itemExistente = comanda.find(item => 
-                item.codigo === productoPendiente.codigo && 
-                item.clase === productoPendiente.clase && 
-                item.grupo === productoPendiente.grupo && 
-                item.estado === 'nuevo' && 
-                item.nota === nota && 
-                item.cuenta === cuentaVisible 
-            );
-
-            if (itemExistente) {
-                itemExistente.cantidad += productoPendiente.cantidad;
-            } else {
-                comanda.push({
-                    codigo: productoPendiente.codigo, 
-                    nombre: productoPendiente.nombre, 
-                    precio: parseFloat(productoPendiente.precio),
-                    cantidad: productoPendiente.cantidad, 
-                    clase: productoPendiente.clase, 
-                    grupo: productoPendiente.grupo, 
-                    estado: 'nuevo', 
-                    nota: nota, 
-                    cuenta: cuentaVisible,
-                    menu: '0',
-                    es_hijo: false,
-                    total_categorias: 0,
-                    frontend_group_id: null
-                });
-            }
-            renderizarTicket();
+            const itemPendiente = { ...productoPendiente };
+            const cuentaDestino = cuentaVisible;
+            productoPendiente = null;
 
             fetch('/pos/api/ticket/agregar/', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrftoken},
                 body: JSON.stringify({
-                    folio: '{{ folio }}', punto: '{{ punto }}', clase: productoPendiente.clase, 
-                    grupo: productoPendiente.grupo, producto: productoPendiente.codigo, 
-                    precio: productoPendiente.precio, cantidad: productoPendiente.cantidad,
-                    cuenta: cuentaVisible, nota: nota
+                    folio: '{{ folio }}', punto: '{{ punto }}', clase: itemPendiente.clase, 
+                    grupo: itemPendiente.grupo, producto: itemPendiente.codigo, 
+                    precio: itemPendiente.precio, cantidad: itemPendiente.cantidad,
+                    cuenta: cuentaDestino, nota: nota
                 })
-            });
+            })
+            .then(res => parseJsonResponse(res, true))
+            .then(data => {
+                const indiceReal = data.indice != null ? String(data.indice) : null;
+                const subindiceReal = data.subindice != null ? String(data.subindice) : null;
 
-            productoPendiente = null;
+                let itemExistente = null;
+                if (data.agrupado && subindiceReal) {
+                    itemExistente = comanda.find(item => item.subindice === subindiceReal);
+                }
+                if (!itemExistente && data.agrupado) {
+                    itemExistente = comanda.find(item => 
+                        item.codigo === itemPendiente.codigo && 
+                        item.clase === itemPendiente.clase && 
+                        item.grupo === itemPendiente.grupo && 
+                        item.estado === 'nuevo' && 
+                        item.nota === nota && 
+                        item.cuenta === cuentaDestino &&
+                        item.menu === '0'
+                    );
+                }
+
+                if (itemExistente) {
+                    itemExistente.cantidad += itemPendiente.cantidad;
+                    if (indiceReal) itemExistente.indice = indiceReal;
+                    if (subindiceReal) itemExistente.subindice = subindiceReal;
+                } else {
+                    comanda.push({
+                        codigo: itemPendiente.codigo, 
+                        nombre: itemPendiente.nombre, 
+                        precio: parseFloat(itemPendiente.precio),
+                        cantidad: itemPendiente.cantidad, 
+                        clase: itemPendiente.clase, 
+                        grupo: itemPendiente.grupo, 
+                        estado: 'nuevo', 
+                        nota: nota, 
+                        cuenta: cuentaDestino,
+                        indice: indiceReal,
+                        subindice: subindiceReal,
+                        menu: '0',
+                        es_hijo: false,
+                        total_categorias: 0,
+                        frontend_group_id: null
+                    });
+                }
+                renderizarTicket();
+            })
+            .catch(err => {
+                mostrarToast(err.message || 'No se pudo agregar el producto al ticket.');
+            });
         }
 
         // --- NOTAS Y CUBIERTOS ---
@@ -883,21 +1152,24 @@
         }
 
         function guardarNota() {
-            let index = document.getElementById('nota-item-index').value;
-            let item = comanda[index];
-            let notaAntigua = item.nota; // Guardamos la anterior para buscarla en BD
-            let notaNueva = document.getElementById('txt-nota').value.toUpperCase();
-            
-            item.nota = notaNueva;
-            modalNotaObj.hide();
-            renderizarTicket();
+            if (guardandoNota) return;
+            const index = document.getElementById('nota-item-index').value;
+            const item = comanda[index];
+            if (!item) return;
 
-            // Enviamos la actualización al backend
+            const notaAntigua = item.nota;
+            const notaNueva = document.getElementById('txt-nota').value.toUpperCase();
+            const btnGuardar = document.getElementById('btn-guardar-nota');
+
+            guardandoNota = true;
+            if (btnGuardar) btnGuardar.disabled = true;
+
             fetch('/pos/api/ticket/nota/', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrftoken},
                 body: JSON.stringify({
                     folio: '{{ folio }}',
+                    subindice: item.subindice || null,
                     producto: item.codigo,
                     clase: item.clase,
                     grupo: item.grupo,
@@ -905,12 +1177,25 @@
                     nota_antigua: notaAntigua,
                     nota_nueva: notaNueva
                 })
+            })
+            .then(res => parseJsonResponse(res, true))
+            .then(() => {
+                item.nota = notaNueva;
+                modalNotaObj.hide();
+                renderizarTicket();
+            })
+            .catch(err => {
+                mostrarToast(err.message || 'No se pudo guardar la nota.');
+            })
+            .finally(() => {
+                guardandoNota = false;
+                if (btnGuardar) btnGuardar.disabled = false;
             });
         }
 
         function abrirModalCubiertos() {
             valorCubiertos = "";
-            document.getElementById('displayCubiertos').innerText = "";
+            document.getElementById('displayCubiertos').textContent = "";
             modalCubiertosObj.show();
         }
 
@@ -918,29 +1203,42 @@
             if (valorCubiertos === "" && num === "0") return;
             if (valorCubiertos.length >= 3) return;
             valorCubiertos += num;
-            document.getElementById('displayCubiertos').innerText = valorCubiertos;
+            document.getElementById('displayCubiertos').textContent = valorCubiertos;
         }
 
         function borrarNumeroCubierto() {
             valorCubiertos = valorCubiertos.slice(0, -1);
-            document.getElementById('displayCubiertos').innerText = valorCubiertos;
+            document.getElementById('displayCubiertos').textContent = valorCubiertos;
         }
 
         function confirmarCubiertos() {
-            if (valorCubiertos === "" || parseInt(valorCubiertos) === 0) {
-                alert("Debe ingresar al menos 1 cubierto."); return;
+            if (actualizandoCubiertos) return;
+            if (valorCubiertos === "" || parseInt(valorCubiertos, 10) === 0) {
+                mostrarToast("Debe ingresar al menos 1 cubierto.", 'warning');
+                return;
             }
-            let nuevaCantidad = parseInt(valorCubiertos);
+            const nuevaCantidad = parseInt(valorCubiertos, 10);
+            const btnAceptar = document.getElementById('btn-aceptar-cubiertos');
+
+            actualizandoCubiertos = true;
+            if (btnAceptar) btnAceptar.disabled = true;
             
             fetch('/pos/api/ticket/cubiertos/', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrftoken},
                 body: JSON.stringify({ folio: '{{ folio }}', cubiertos: nuevaCantidad })
-            }).then(response => {
-                if(response.ok) {
-                    document.getElementById('lbl-cubiertos').innerText = nuevaCantidad;
-                    modalCubiertosObj.hide();
-                }
+            })
+            .then(res => parseJsonResponse(res, true))
+            .then(() => {
+                document.getElementById('lbl-cubiertos').textContent = nuevaCantidad;
+                modalCubiertosObj.hide();
+            })
+            .catch(err => {
+                mostrarToast(err.message || 'No se pudieron actualizar los cubiertos.');
+            })
+            .finally(() => {
+                actualizandoCubiertos = false;
+                if (btnAceptar) btnAceptar.disabled = false;
             });
         }
 
@@ -948,23 +1246,27 @@
         function completarMenuExistente(index) {
             menuPadreEditando = comanda[index];
 
-            if (!menuPadreEditando.subindice) {
-                alert("Para agregar más opciones a un menú recién ingresado, por favor presione 'Confirmar' abajo para registrarlo en la cocina primero.");
+            if (!menuPadreEditando || !menuPadreEditando.subindice) {
+                mostrarToast("Para agregar más opciones a un menú recién ingresado, por favor presione 'Confirmar' primero.", 'warning');
                 menuPadreEditando = null;
                 return;
             }
 
             const { clase, codigo, grupo } = menuPadreEditando;
 
-            fetch(`/pos/api/menu/opciones/${clase}/${grupo}/${codigo}/`)
-                .then(res => res.json())
+            fetch(`/pos/api/menu/opciones/${encodeURIComponent(clase)}/${encodeURIComponent(grupo)}/${encodeURIComponent(codigo)}/`)
+                .then(res => parseJsonResponse(res, false))
                 .then(data => {
                     if (data.sin_opciones) {
-                        alert("Este menú no tiene opciones configurables.");
+                        mostrarToast("Este menú no tiene opciones configurables.", 'warning');
                         menuPadreEditando = null; 
                     } else {
                         abrirModalArmarMenu(menuPadreEditando, data.opciones);
                     }
+                })
+                .catch(err => {
+                    menuPadreEditando = null;
+                    mostrarToast(err.message || 'No se pudieron cargar las opciones del menú.');
                 });
         }
 
@@ -977,9 +1279,9 @@
                 selecciones: {}
             };
 
-            document.getElementById('nombre-menu-armable').innerText = menuPadre.nombre;
+            document.getElementById('nombre-menu-armable').textContent = menuPadre.nombre;
             const accordionContainer = document.getElementById('accordion-opciones-menu');
-            accordionContainer.innerHTML = ''; 
+            accordionContainer.replaceChildren(); 
 
             const categorias = Object.keys(opciones);
 
@@ -1006,50 +1308,109 @@
                 }
                 const cantidadFaltante = menuPadre.cantidad - cantidadYaIngresada;
 
-                document.getElementById('cantidad-menu-armable').innerText = esEdicion ? `hasta ${cantidadFaltante}` : menuPadre.cantidad;
+                document.getElementById('cantidad-menu-armable').textContent = esEdicion ? `hasta ${cantidadFaltante}` : menuPadre.cantidad;
 
-                let opcionesHtml = '<div class="list-group list-group-flush">';
-                opcionesCategoria.forEach(opcion => {
-                    const opcionId = `${opcion.clase}-${opcion.grupo}-${opcion.producto}`;
-                    menuArmablePendiente.selecciones[categoria][opcionId] = 0;
+                const accordionItem = document.createElement('div');
+                accordionItem.className = 'accordion-item';
 
-                    opcionesHtml += `
-                        <div class="list-group-item d-flex justify-content-between align-items-center">
-                            <span class="fw-semibold">${opcion.nproducto}</span>
-                            <div class="input-group" style="width: 130px;">
-                                <button class="btn btn-outline-danger fw-bold" type="button" onclick="restarOpcionMenu('${categoria}', '${opcionId}')">-</button>
-                                <span class="form-control text-center fw-bold bg-light" id="qty-span-${opcionId}">0</span>
-                                <button class="btn btn-outline-success fw-bold" type="button" onclick="sumarOpcionMenu('${categoria}', '${opcionId}', ${cantidadFaltante})">+</button>
-                            </div>
-                        </div>
-                    `;
-                });
-                opcionesHtml += '</div>';
+                const h2 = document.createElement('h2');
+                h2.className = 'accordion-header';
 
                 if (cantidadFaltante <= 0) {
-                    accordionContainer.innerHTML += `
-                        <div class="accordion-item">
-                            <h2 class="accordion-header">
-                                <button class="accordion-button collapsed" type="button" disabled>
-                                    <span class="fw-bold text-muted">${categoria}</span>
-                                    <span class="badge bg-success ms-auto me-2"><i class="fa-solid fa-check me-1"></i> Completo</span>
-                                </button>
-                            </h2>
-                        </div>`;
+                    const btnDisabled = document.createElement('button');
+                    btnDisabled.className = 'accordion-button collapsed';
+                    btnDisabled.type = 'button';
+                    btnDisabled.disabled = true;
+
+                    const spanCat = document.createElement('span');
+                    spanCat.className = 'fw-bold text-muted';
+                    spanCat.textContent = categoria;
+
+                    const badgeComp = document.createElement('span');
+                    badgeComp.className = 'badge bg-success ms-auto me-2';
+                    const iconCheck = document.createElement('i');
+                    iconCheck.className = 'fa-solid fa-check me-1';
+                    badgeComp.append(iconCheck, document.createTextNode(' Completo'));
+
+                    btnDisabled.append(spanCat, badgeComp);
+                    h2.appendChild(btnDisabled);
+                    accordionItem.appendChild(h2);
                 } else {
-                    accordionContainer.innerHTML += `
-                        <div class="accordion-item">
-                            <h2 class="accordion-header" id="heading-${categoriaId}">
-                                <button class="accordion-button ${index !== 0 ? 'collapsed' : ''}" type="button" data-bs-toggle="collapse" data-bs-target="#collapse-${categoriaId}" aria-expanded="${index === 0}">
-                                    <span class="fw-bold">${categoria}</span>
-                                    <span class="badge bg-secondary ms-auto me-2" id="contador-cat-${categoriaId}">0 / ${cantidadFaltante}</span>
-                                </button>
-                            </h2>
-                            <div id="collapse-${categoriaId}" class="accordion-collapse collapse ${index === 0 ? 'show' : ''}" data-bs-parent="#accordion-opciones-menu">
-                                <div class="accordion-body p-0">${opcionesHtml}</div>
-                            </div>
-                        </div>`;
+                    h2.id = `heading-${categoriaId}`;
+                    const btnHeader = document.createElement('button');
+                    btnHeader.className = `accordion-button ${index !== 0 ? 'collapsed' : ''}`;
+                    btnHeader.type = 'button';
+                    btnHeader.setAttribute('data-bs-toggle', 'collapse');
+                    btnHeader.setAttribute('data-bs-target', `#collapse-${categoriaId}`);
+                    btnHeader.setAttribute('aria-expanded', index === 0 ? 'true' : 'false');
+
+                    const spanCat = document.createElement('span');
+                    spanCat.className = 'fw-bold';
+                    spanCat.textContent = categoria;
+
+                    const badgeCont = document.createElement('span');
+                    badgeCont.className = 'badge bg-secondary ms-auto me-2';
+                    badgeCont.id = `contador-cat-${categoriaId}`;
+                    badgeCont.textContent = `0 / ${cantidadFaltante}`;
+
+                    btnHeader.append(spanCat, badgeCont);
+                    h2.appendChild(btnHeader);
+
+                    const collapseDiv = document.createElement('div');
+                    collapseDiv.id = `collapse-${categoriaId}`;
+                    collapseDiv.className = `accordion-collapse collapse ${index === 0 ? 'show' : ''}`;
+                    collapseDiv.setAttribute('data-bs-parent', '#accordion-opciones-menu');
+
+                    const bodyDiv = document.createElement('div');
+                    bodyDiv.className = 'accordion-body p-0';
+
+                    const listGroup = document.createElement('div');
+                    listGroup.className = 'list-group list-group-flush';
+
+                    opcionesCategoria.forEach(opcion => {
+                        const opcionId = `${opcion.clase}-${opcion.grupo}-${opcion.producto}`;
+                        menuArmablePendiente.selecciones[categoria][opcionId] = 0;
+
+                        const rowItem = document.createElement('div');
+                        rowItem.className = 'list-group-item d-flex justify-content-between align-items-center';
+
+                        const spanProd = document.createElement('span');
+                        spanProd.className = 'fw-semibold';
+                        spanProd.textContent = opcion.nproducto == null ? '' : String(opcion.nproducto);
+
+                        const inputGroup = document.createElement('div');
+                        inputGroup.className = 'input-group';
+                        inputGroup.style.width = '130px';
+
+                        const btnMenos = document.createElement('button');
+                        btnMenos.className = 'btn btn-outline-danger fw-bold';
+                        btnMenos.type = 'button';
+                        btnMenos.textContent = '-';
+                        btnMenos.addEventListener('click', () => restarOpcionMenu(categoria, opcionId));
+
+                        const spanQty = document.createElement('span');
+                        spanQty.className = 'form-control text-center fw-bold bg-light';
+                        spanQty.id = `qty-span-${opcionId}`;
+                        spanQty.textContent = '0';
+
+                        const btnMas = document.createElement('button');
+                        btnMas.className = 'btn btn-outline-success fw-bold';
+                        btnMas.type = 'button';
+                        btnMas.dataset.action = 'sumar-opcion';
+                        btnMas.textContent = '+';
+                        btnMas.addEventListener('click', () => sumarOpcionMenu(categoria, opcionId, cantidadFaltante));
+
+                        inputGroup.append(btnMenos, spanQty, btnMas);
+                        rowItem.append(spanProd, inputGroup);
+                        listGroup.appendChild(rowItem);
+                    });
+
+                    bodyDiv.appendChild(listGroup);
+                    collapseDiv.appendChild(bodyDiv);
+                    accordionItem.append(h2, collapseDiv);
                 }
+
+                accordionContainer.appendChild(accordionItem);
             });
 
             document.getElementById('btn-confirmar-menu-armable').disabled = true;
@@ -1073,7 +1434,7 @@
                 
                 const categoriaId = categoria.replace(/\s+/g, '-');
                 const contadorBadge = document.getElementById(`contador-cat-${categoriaId}`);
-                const cantidadMaximaCategoria = contadorBadge ? parseInt(contadorBadge.innerText.split('/')[1].trim()) : 0;
+                const cantidadMaximaCategoria = contadorBadge ? parseInt(contadorBadge.textContent.split('/')[1].trim(), 10) : 0;
                 actualizarUIOpcion(categoria, opcionId, cantidadMaximaCategoria);
             }
         }
@@ -1082,18 +1443,18 @@
             const seleccionesCategoria = menuArmablePendiente.selecciones[categoria];
             const cantidadActualOpcion = seleccionesCategoria[opcionId];
             
-            document.getElementById(`qty-span-${opcionId}`).innerText = cantidadActualOpcion;
+            document.getElementById(`qty-span-${opcionId}`).textContent = cantidadActualOpcion;
 
             const totalCategoria = Object.values(seleccionesCategoria).reduce((sum, val) => sum + val, 0);
             const categoriaId = categoria.replace(/\s+/g, '-');
             const contadorBadge = document.getElementById(`contador-cat-${categoriaId}`);
             if(contadorBadge) {
-                contadorBadge.innerText = `${totalCategoria} / ${cantidadMaximaCategoria}`;
+                contadorBadge.textContent = `${totalCategoria} / ${cantidadMaximaCategoria}`;
             }
 
             const collapseContainer = document.getElementById(`collapse-${categoriaId}`);
             if(collapseContainer) {
-                const plusButtons = collapseContainer.querySelectorAll('button[onclick^="sumarOpcionMenu"]');
+                const plusButtons = collapseContainer.querySelectorAll('button[data-action="sumar-opcion"]');
                 if (totalCategoria >= cantidadMaximaCategoria) {
                     plusButtons.forEach(btn => btn.disabled = true);
                     if(contadorBadge) contadorBadge.classList.replace('bg-secondary', 'bg-success');
@@ -1116,11 +1477,12 @@
         }
 
         function confirmarMenuArmable() {
-            if (!menuArmablePendiente) return;
+            if (!menuArmablePendiente || confirmandoMenu) return;
             const { productoPadre, selecciones, opcionesDisponibles } = menuArmablePendiente;
             const esEdicion = !!menuPadreEditando;
-            
+            const btnConfirmar = document.getElementById('btn-confirmar-menu-armable');
             const frontendGroupId = esEdicion ? menuPadreEditando.frontend_group_id : Date.now();
+            const cuentaDestino = esEdicion ? menuPadreEditando.cuenta : cuentaVisible;
         
             const opcionesNuevas = [];
             for (const categoria in selecciones) {
@@ -1140,9 +1502,9 @@
                                 cantidad: cantidadSeleccionada,
                                 clase: String(opcionDataOriginal.clase),
                                 grupo: String(opcionDataOriginal.grupo),
-                                estado: 'nuevo', nota: '', cuenta: cuentaVisible,
-                                es_hijo: true, menu: '0',
-                                indice: esEdicion ? menuPadreEditando.subindice : null,
+                                estado: 'nuevo', nota: '', cuenta: cuentaDestino,
+                                es_hijo: true, menu: '1',
+                                indice: esEdicion ? String(menuPadreEditando.subindice) : null,
                                 subindice: null,
                                 total_categorias: 0,
                                 frontend_group_id: frontendGroupId
@@ -1169,24 +1531,49 @@
                     }))
                 };
 
+                confirmandoMenu = true;
+                btnConfirmar.disabled = true;
+
                 fetch('/pos/api/ticket/agregar_opciones_menu/', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrftoken},
                     body: JSON.stringify(payload)
+                })
+                .then(res => parseJsonResponse(res, true))
+                .then(data => {
+                    const opcionesResp = Array.isArray(data.opciones) ? data.opciones : [];
+                    opcionesNuevas.forEach((h, idx) => {
+                        if (opcionesResp[idx]) {
+                            h.indice = opcionesResp[idx].indice != null ? String(opcionesResp[idx].indice) : h.indice;
+                            h.subindice = opcionesResp[idx].subindice != null ? String(opcionesResp[idx].subindice) : null;
+                        }
+                    });
+                    comanda.push(...opcionesNuevas);
+                    modalArmarMenuObj.hide();
+                    menuArmablePendiente = null;
+                    menuPadreEditando = null;
+                    productoPendiente = null;
+                    renderizarTicket();
+                })
+                .catch(err => {
+                    mostrarToast(err.message || 'No se pudieron agregar las opciones del menú.');
+                })
+                .finally(() => {
+                    confirmandoMenu = false;
+                    if (menuArmablePendiente) validarSeleccionMenuCompleta();
                 });
-
-                comanda.push(...opcionesNuevas);
 
             } else {
                 const itemPadre = {
                     ...productoPadre,
-                    estado: 'nuevo', nota: '', cuenta: cuentaVisible,
+                    estado: 'nuevo', nota: '', cuenta: cuentaDestino,
+                    indice: null, subindice: null,
                     es_hijo: false, frontend_group_id: frontendGroupId, menu: '1',
                     total_categorias: Object.keys(opcionesDisponibles).length
                 };
 
                 const payload = {
-                    folio: '{{ folio }}', punto: '{{ punto }}', cuenta: cuentaVisible,
+                    folio: '{{ folio }}', punto: '{{ punto }}', cuenta: cuentaDestino,
                     producto_padre: {
                         producto: itemPadre.codigo, clase: itemPadre.clase, grupo: itemPadre.grupo,
                         precio: itemPadre.precio, cantidad: itemPadre.cantidad, nota: itemPadre.nota
@@ -1196,35 +1583,84 @@
                         precio: h.precio, cantidad: h.cantidad, nota: h.nota
                     }))
                 };
+
+                confirmandoMenu = true;
+                btnConfirmar.disabled = true;
             
                 fetch('/pos/api/ticket/agregar/', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrftoken},
                     body: JSON.stringify(payload)
+                })
+                .then(res => parseJsonResponse(res, true))
+                .then(data => {
+                    if (data.indice != null) itemPadre.indice = String(data.indice);
+                    if (data.subindice != null) itemPadre.subindice = String(data.subindice);
+                    const opcionesResp = Array.isArray(data.opciones) ? data.opciones : [];
+                    opcionesNuevas.forEach((h, idx) => {
+                        if (opcionesResp[idx]) {
+                            h.indice = opcionesResp[idx].indice != null ? String(opcionesResp[idx].indice) : itemPadre.indice;
+                            h.subindice = opcionesResp[idx].subindice != null ? String(opcionesResp[idx].subindice) : null;
+                        } else if (itemPadre.indice) {
+                            h.indice = itemPadre.indice;
+                        }
+                    });
+                    comanda.push(itemPadre, ...opcionesNuevas);
+                    modalArmarMenuObj.hide();
+                    menuArmablePendiente = null;
+                    menuPadreEditando = null;
+                    productoPendiente = null;
+                    renderizarTicket();
+                })
+                .catch(err => {
+                    mostrarToast(err.message || 'No se pudo guardar el menú armado.');
+                })
+                .finally(() => {
+                    confirmandoMenu = false;
+                    if (menuArmablePendiente) validarSeleccionMenuCompleta();
                 });
-            
-                comanda.push(itemPadre, ...opcionesNuevas);
             }
-        
-            modalArmarMenuObj.hide();
-            menuArmablePendiente = null;
-            menuPadreEditando = null; 
-            productoPendiente = null;
-            renderizarTicket();
         }
 
         // --- CIERRE ---
         function accionarCierre() {
-            let itemsNuevos = comanda.filter(i => i.estado === 'nuevo');
-            if (itemsNuevos.length > 0) {
-                fetch('/pos/api/ticket/comandar/', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrftoken},
-                    body: JSON.stringify({folio: '{{ folio }}'})
-                }).then(() => window.location.href = "{% url 'seleccion_mesas' %}");
-            } else {
+            if (comandandoEnCurso) return;
+            const itemsNuevos = comanda.filter(i => i.estado === 'nuevo');
+            if (itemsNuevos.length === 0) {
                 window.location.href = "{% url 'seleccion_mesas' %}";
+                return;
             }
+
+            const btnConfirmar = document.getElementById('btn-confirmar-comanda');
+            const btnRegresar = document.getElementById('btn-regresar-comanda');
+            const contenidoOriginal = Array.from(btnConfirmar.childNodes).map(n => n.cloneNode(true));
+
+            comandandoEnCurso = true;
+            btnConfirmar.disabled = true;
+            btnRegresar.disabled = true;
+
+            const spinner = document.createElement('span');
+            spinner.className = 'spinner-border spinner-border-sm me-2';
+            spinner.setAttribute('role', 'status');
+            spinner.setAttribute('aria-hidden', 'true');
+            btnConfirmar.replaceChildren(spinner, document.createTextNode('Enviando...'));
+
+            fetch('/pos/api/ticket/comandar/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrftoken},
+                body: JSON.stringify({folio: '{{ folio }}'})
+            })
+            .then(res => parseJsonResponse(res, true))
+            .then(() => {
+                window.location.href = "{% url 'seleccion_mesas' %}";
+            })
+            .catch(err => {
+                comandandoEnCurso = false;
+                btnConfirmar.disabled = false;
+                btnRegresar.disabled = false;
+                btnConfirmar.replaceChildren(...contenidoOriginal);
+                mostrarToast(err.message || 'No se pudo enviar la comanda. Intente nuevamente.');
+            });
         }
     </script>
 </body>

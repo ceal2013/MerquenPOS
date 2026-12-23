@@ -44,8 +44,9 @@ class SecurityViewsTests(SimpleTestCase):
         response = self.client.get('/admin/')
         self.assertEqual(response.status_code, 404)
 
+    @patch('POS.views.services.validar_acceso_folio')
     @patch('POS.views.services.anular_cuenta')
-    def test_api_anular_ticket_denies_non_privileged_user_with_consumos(self, mock_anular):
+    def test_api_anular_ticket_denies_non_privileged_user_with_consumos(self, mock_anular, mock_acceso):
         self._login_session(es_admin='N', es_supervisor='N')
         mock_anular.side_effect = ValueError("No se puede anular una cuenta que tiene productos registrados.")
 
@@ -55,10 +56,12 @@ class SecurityViewsTests(SimpleTestCase):
             content_type='application/json',
         )
         self.assertEqual(response.status_code, 403)
+        mock_acceso.assert_called_once()
         mock_anular.assert_called_once_with('1001', permitir_con_consumos=False)
 
+    @patch('POS.views.services.validar_acceso_folio')
     @patch('POS.views.services.anular_cuenta')
-    def test_api_anular_ticket_allows_supervisor(self, mock_anular):
+    def test_api_anular_ticket_allows_supervisor(self, mock_anular, mock_acceso):
         self._login_session(es_admin='N', es_supervisor='S')
 
         response = self.client.post(
@@ -67,10 +70,12 @@ class SecurityViewsTests(SimpleTestCase):
             content_type='application/json',
         )
         self.assertEqual(response.status_code, 200)
+        mock_acceso.assert_called_once()
         mock_anular.assert_called_once_with('1001', permitir_con_consumos=True)
 
+    @patch('POS.views.services.validar_acceso_folio')
     @patch('POS.views.services.agregar_producto_consumo')
-    def test_api_agregar_ticket_hides_internal_database_errors(self, mock_agregar):
+    def test_api_agregar_ticket_hides_internal_database_errors(self, mock_agregar, mock_acceso):
         self._login_session()
         mock_agregar.side_effect = RuntimeError("ODBC SQL Server Driver internal table detail XY123")
 
@@ -91,10 +96,168 @@ class SecurityViewsTests(SimpleTestCase):
             content_type='application/json',
         )
         self.assertEqual(response.status_code, 500)
+        mock_acceso.assert_called_once()
         payload = response.json()
         self.assertEqual(payload['status'], 'error')
         self.assertNotIn('XY123', payload['message'])
         self.assertNotIn('ODBC', payload['message'])
+
+    @patch('POS.views.services.validar_acceso_folio')
+    @patch('POS.views.services.agregar_producto_consumo')
+    def test_api_agregar_ticket_returns_real_indice_and_subindice(self, mock_agregar, mock_acceso):
+        self._login_session()
+        mock_agregar.return_value = {
+            'indice': 105,
+            'subindice': 105,
+            'agrupado': False,
+            'opciones': [{'indice': 105, 'subindice': 106}],
+        }
+
+        response = self.client.post(
+            reverse('api_agregar_ticket'),
+            data=json.dumps({
+                'folio': '1001',
+                'punto': '01',
+                'cuenta': '1',
+                'producto_padre': {
+                    'producto': 'M01',
+                    'clase': 'C1',
+                    'grupo': 'G1',
+                    'cantidad': 1,
+                },
+                'opciones': [{'producto': 'P02', 'clase': 'C1', 'grupo': 'G2', 'cantidad': 1}],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+        mock_acceso.assert_called_once()
+        payload = response.json()
+        self.assertEqual(payload['status'], 'ok')
+        self.assertEqual(payload['indice'], 105)
+        self.assertEqual(payload['subindice'], 105)
+        self.assertEqual(payload['opciones'], [{'indice': 105, 'subindice': 106}])
+
+    def test_write_endpoints_reject_wrong_http_method_with_405(self):
+        self._login_session()
+        post_endpoints = [
+            'api_agregar_ticket',
+            'api_agregar_opciones_menu',
+            'api_crear_cuenta',
+            'api_mover_producto',
+            'api_borrar_ticket',
+            'api_comandar_ticket',
+            'api_anular_ticket',
+            'api_actualizar_cubiertos',
+            'api_anular_mesa',
+            'api_actualizar_nota',
+        ]
+        for name in post_endpoints:
+            response = self.client.get(reverse(name))
+            self.assertEqual(response.status_code, 405, msg=f"{name} debería rechazar GET con 405")
+            self.assertEqual(response['Allow'], 'POST')
+
+        resp_verificar = self.client.post(reverse('api_verificar_mesa_vacia', args=['01', '5']))
+        self.assertEqual(resp_verificar.status_code, 405)
+        self.assertEqual(resp_verificar['Allow'], 'GET')
+
+    def test_write_endpoints_reject_malformed_json_and_missing_fields_with_400(self):
+        self._login_session()
+        for bad_body in ('{json-invalido', '[]', ''):
+            response = self.client.post(
+                reverse('api_comandar_ticket'),
+                data=bad_body,
+                content_type='application/json',
+            )
+            self.assertEqual(response.status_code, 400)
+
+        missing_cases = [
+            ('api_comandar_ticket', {}),
+            ('api_crear_cuenta', {}),
+            ('api_anular_mesa', {}),
+            ('api_anular_ticket', {}),
+            ('api_actualizar_cubiertos', {'folio': '1001'}),
+            ('api_mover_producto', {'folio': '1001', 'indice': 10}),
+            ('api_borrar_ticket', {'folio': '1001'}),
+            ('api_actualizar_nota', {'folio': '1001', 'nota_nueva': 'SIN SAL'}),
+            ('api_agregar_ticket', {'folio': '1001'}),
+            ('api_agregar_opciones_menu', {'folio': '1001', 'punto': '01'}),
+        ]
+        for name, payload in missing_cases:
+            response = self.client.post(
+                reverse(name),
+                data=json.dumps(payload),
+                content_type='application/json',
+            )
+            self.assertEqual(response.status_code, 400, msg=f"{name} debería responder 400 ante campos faltantes")
+
+    @patch('POS.views.services.verificar_estado_ocupacion', return_value={'folio': '2002', 'vacia': False})
+    @patch('POS.views.services.validar_acceso_folio', side_effect=PermissionError('Cuenta ajena.'))
+    def test_ajax_endpoints_enforce_anti_idor_403(self, mock_acceso, mock_estado):
+        self._login_session(es_admin='N', es_supervisor='N')
+        post_cases = [
+            ('api_agregar_ticket', {
+                'folio': '2002',
+                'punto': '01',
+                'producto_padre': {'producto': 'P1', 'clase': 'C1', 'grupo': 'G1', 'cantidad': 1},
+            }),
+            ('api_agregar_opciones_menu', {
+                'folio': '2002',
+                'punto': '01',
+                'indice_padre': 10,
+                'opciones': [{'producto': 'P2', 'clase': 'C1', 'grupo': 'G2', 'cantidad': 1}],
+            }),
+            ('api_crear_cuenta', {'folio': '2002'}),
+            ('api_mover_producto', {'folio': '2002', 'indice': 10, 'cuenta_destino': '2'}),
+            ('api_borrar_ticket', {'folio': '2002', 'subindice': 10}),
+            ('api_comandar_ticket', {'folio': '2002'}),
+            ('api_anular_ticket', {'folio': '2002'}),
+            ('api_actualizar_cubiertos', {'folio': '2002', 'cubiertos': 3}),
+            ('api_anular_mesa', {'folio': '2002'}),
+            ('api_actualizar_nota', {'folio': '2002', 'subindice': 10, 'nota_nueva': 'SIN SAL'}),
+        ]
+        for name, payload in post_cases:
+            response = self.client.post(
+                reverse(name),
+                data=json.dumps(payload),
+                content_type='application/json',
+            )
+            self.assertEqual(response.status_code, 403, msg=f"{name} debería bloquear acceso ajeno con 403")
+
+        response_get = self.client.get(reverse('api_verificar_mesa_vacia', args=['01', '5']))
+        self.assertEqual(response_get.status_code, 403)
+        self.assertEqual(mock_acceso.call_count, len(post_cases) + 1)
+
+    @patch('POS.views.services.obtener_cuenta_activa')
+    @patch('POS.views.services.verificar_tiene_consumos')
+    @patch('POS.views.services.validar_acceso_folio')
+    @patch('POS.views.services.crear_nueva_cuenta', return_value='0000105')
+    def test_abrir_mesa_view_redirects_instead_of_deleted_templates(
+        self, mock_crear, mock_acceso, mock_tiene, mock_activa
+    ):
+        self._login_session()
+
+        # GET en mesa libre debe redirigir a seleccion_mesas (no intentar renderizar cubiertos.html)
+        mock_activa.return_value = None
+        resp_libre = self.client.get(reverse('abrir_mesa', args=['01', '5']))
+        self.assertRedirects(resp_libre, reverse('seleccion_mesas'), fetch_redirect_response=False)
+
+        # GET en mesa abierta sin consumos debe redirigir a seleccion_mesas (no confirmar_anulacion.html)
+        mock_activa.return_value = '0000101'
+        mock_tiene.return_value = False
+        resp_vacia = self.client.get(reverse('abrir_mesa', args=['01', '5']))
+        self.assertRedirects(resp_vacia, reverse('seleccion_mesas'), fetch_redirect_response=False)
+        mock_acceso.assert_called()
+
+        # GET en mesa ocupada con consumos redirige a comanda
+        mock_tiene.return_value = True
+        resp_ocupada = self.client.get(reverse('abrir_mesa', args=['01', '5']))
+        self.assertRedirects(resp_ocupada, reverse('comanda', args=['01', '5', '0000101']), fetch_redirect_response=False)
+
+        # POST en mesa libre con cubiertos válidos crea cuenta y redirige a comanda
+        mock_activa.return_value = None
+        resp_post = self.client.post(reverse('abrir_mesa', args=['01', '5']), {'cubiertos': '4'})
+        mock_crear.assert_called_once_with('01', '5', 10, '4')
+        self.assertRedirects(resp_post, reverse('comanda', args=['01', '5', '0000105']), fetch_redirect_response=False)
 
 
 class SecurityServicesTests(SimpleTestCase):
@@ -153,6 +316,72 @@ class SecurityServicesTests(SimpleTestCase):
         self.assertIn(9500.0, insert_call_args)
         self.assertNotIn(1, [x for x in insert_call_args if isinstance(x, float)])
 
+    @patch('POS.services.connection')
+    def test_comandar_ticket_uses_updlock_rowlock_and_prevents_duplicates(self, mock_conn):
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+        # Primera ejecución: un producto simple pendiente con destino PCocina (1)
+        mock_cursor.fetchall.return_value = [
+            (10, 10, 2.0, '0000101', 'SIN SAL', 'LOMO SALTADO', 1, None, '0')
+        ]
+        services.comandar_ticket.__wrapped__('0000101')
+
+        select_sql = mock_cursor.execute.call_args_list[0][0][0]
+        self.assertIn('WITH (UPDLOCK, ROWLOCK)', select_sql)
+        self.assertIn("c.Status = '0'", select_sql)
+        mock_cursor.executemany.assert_called_once()
+        insert_sql, insert_rows = mock_cursor.executemany.call_args[0]
+        self.assertIn('INSERT INTO PCocina', insert_sql)
+        self.assertEqual(len(insert_rows), 1)
+        update_sql, update_params = mock_cursor.execute.call_args_list[1][0]
+        self.assertIn('SubIndice IN (%s)', update_sql)
+        self.assertEqual(update_params, ['0000101', 10])
+
+        # Segunda ejecución sin ítems pendientes: no inserta ni actualiza nuevamente
+        mock_cursor.reset_mock()
+        mock_cursor.fetchall.return_value = []
+        services.comandar_ticket.__wrapped__('0000101')
+        mock_cursor.executemany.assert_not_called()
+        self.assertEqual(mock_cursor.execute.call_count, 1)
+
+    @patch('POS.services.obtener_garzon_usuario', return_value='01')
+    @patch('POS.services.connection')
+    def test_validar_acceso_folio_enforces_ownership_and_supervisor_override(self, mock_conn, mock_garzon):
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+        garzon_normal = {'id': 10, 'es_admin': 'N', 'es_supervisor': 'N'}
+        supervisor = {'id': 99, 'es_admin': 'N', 'es_supervisor': 'S'}
+
+        with self.assertRaises(ValueError):
+            services.validar_acceso_folio('', garzon_normal)
+
+        # Cuenta inexistente o cerrada
+        mock_cursor.fetchone.return_value = None
+        with self.assertRaises(PermissionError):
+            services.validar_acceso_folio('0000101', garzon_normal)
+
+        # Cuenta de otro garzón ('02') bloqueada para garzón ('01')
+        mock_cursor.fetchone.return_value = ('01 ', '5 ', '02 ')
+        with self.assertRaises(PermissionError):
+            services.validar_acceso_folio('0000101', garzon_normal)
+
+        # Coincidencia de punto/mesa errónea
+        with self.assertRaises(PermissionError):
+            services.validar_acceso_folio('0000101', supervisor, punto='99')
+        with self.assertRaises(PermissionError):
+            services.validar_acceso_folio('0000101', supervisor, punto='01', numero_mesa='8')
+
+        # Supervisor puede operar sobre folio ajeno si coincide punto/mesa
+        meta_sup = services.validar_acceso_folio('0000101', supervisor, punto='01', numero_mesa='5')
+        self.assertEqual(meta_sup, {'punto': '01', 'mesa': '5', 'garzon': '02'})
+
+        # Garzón dueño puede operar sobre su propia cuenta
+        mock_cursor.fetchone.return_value = ('01 ', '5 ', '01 ')
+        meta_owner = services.validar_acceso_folio('0000101', garzon_normal, punto='01', numero_mesa='5')
+        self.assertEqual(meta_owner, {'punto': '01', 'mesa': '5', 'garzon': '01'})
+
 
 @override_settings(SESSION_ENGINE='django.contrib.sessions.backends.cache')
 class TemplateContrastTests(SimpleTestCase):
@@ -189,6 +418,7 @@ class TemplateContrastTests(SimpleTestCase):
         self.assertContains(response, '--border-impresa: #fca5a5;')
         self.assertContains(response, 'opacity: 0.7;')
 
+    @patch('POS.views.services.validar_acceso_folio')
     @patch('POS.views.services.obtener_consumos_mesa', return_value=[])
     @patch('POS.views.services.obtener_detalles_cuenta', return_value={
         'cubiertos': 2,
@@ -199,11 +429,12 @@ class TemplateContrastTests(SimpleTestCase):
     @patch('POS.views.services.get_familias_punto', return_value=[{'clase': '01', 'nombre': 'COCINA'}])
     @patch('POS.views.services.obtener_turno_activo', return_value={'fecha': '17/11/2026', 'turno_texto': 'DIA'})
     def test_comanda_template_uses_modern_group_and_readable_note_styles(
-        self, mock_turno, mock_fam, mock_npunto, mock_det, mock_cons
+        self, mock_turno, mock_fam, mock_npunto, mock_det, mock_cons, mock_acceso
     ):
         self._login_session()
         response = self.client.get(reverse('comanda', args=['01', '1', '1001']))
         self.assertEqual(response.status_code, 200)
+        mock_acceso.assert_called_once()
         self.assertContains(response, '--color-grupo: #0ea5e9;')
         self.assertContains(response, '.nota-ticket')
         self.assertNotContains(response, "noteElement.className = 'text-warning")
