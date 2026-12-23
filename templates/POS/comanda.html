@@ -4,8 +4,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#8B1E1E">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>Mesa {{ numero }} - Folio {{ folio }}</title>
     <link rel="icon" href="{% static 'merquenpos.ico' %}" type="image/x-icon">
+    <link rel="apple-touch-icon" href="{% static 'icons/icon-192.png' %}">
+    <link rel="manifest" href="{% static 'manifest.json' %}">
     <link href="{% static 'vendor/bootstrap/css/bootstrap.min.css' %}" rel="stylesheet">
     <link href="{% static 'vendor/fontawesome/css/all.min.css' %}" rel="stylesheet">
     <link href="{% static 'POS/css/comanda.css' %}" rel="stylesheet">
@@ -32,7 +38,7 @@
                 <div class="d-flex justify-content-between text-muted fs-5 align-items-center">
                     <span title="Garzón"><i class="fa-solid fa-clipboard-user fs-4 me-2 text-primary"></i> {{ nombre_garzon }}</span>
                     
-                    <span class="px-3 py-2 rounded" style="cursor: pointer; background-color: #f1f5f9; border: 1px solid #cbd5e1;" onclick="abrirModalCubiertos()" title="Clic para modificar cubiertos">
+                    <span class="px-3 py-2 rounded btn-cubiertos-trigger" style="cursor: pointer; background-color: #f1f5f9; border: 1px solid #cbd5e1;" onclick="abrirModalCubiertos()" title="Clic para modificar cubiertos">
                         <i class="fa-solid fa-utensils fs-4 me-2 text-primary"></i>
                         <strong id="lbl-cubiertos" class="fs-4 text-dark">{{ cubiertos }}</strong>
                     </span>
@@ -78,7 +84,7 @@
 
         <div class="panel-menu">
             <div class="menu-header">
-                <div class="d-flex align-items-center h-100 gap-2 flex-grow-1">
+                <div class="menu-header-controls d-flex align-items-center h-100 gap-2 flex-grow-1 flex-wrap flex-md-nowrap">
                     <button id="btn-volver-catalogo" class="btn btn-volver d-none fw-bold px-3" onclick="subirNivel()">
                         <i class="fa-solid fa-reply"></i>
                     </button>
@@ -87,9 +93,9 @@
                         <i class="fa-solid fa-xmark me-1"></i><span id="txt-multiplicador">1</span>
                     </button>
 
-                    <h5 class="mb-0 fw-bold text-secondary ms-2 text-nowrap" id="lbl-ruta-menu">FAMILIAS</h5>
+                    <h5 class="mb-0 fw-bold text-secondary ms-1 ms-md-2 text-nowrap" id="lbl-ruta-menu">FAMILIAS</h5>
 
-                    <div class="input-group ms-4 w-100" style="max-width: 450px;">
+                    <div class="input-group ms-0 ms-md-3 flex-grow-1" style="max-width: 450px; min-width: 180px;">
                         <span class="input-group-text bg-light"><i class="fa-solid fa-magnifying-glass"></i></span>
                         <input type="text" class="form-control" id="input-buscar-producto" placeholder="Buscar producto por nombre...">
                         <button class="btn btn-outline-secondary" type="button" id="btn-limpiar-busqueda" style="display:none;"><i class="fa-solid fa-xmark"></i></button>
@@ -247,7 +253,50 @@
         </div>
     </div>
     
-    <div class="toast-container position-fixed bottom-0 start-50 translate-middle-x p-3" style="z-index: 1090;" id="toast-container-comanda"></div>
+    <div class="modal fade" id="modalMultiplicador" tabindex="-1" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered modal-sm">
+            <div class="modal-content bg-white border-0 shadow-lg" style="border-radius: 20px;">
+                <div class="modal-body p-4">
+                    <div class="text-center mb-3">
+                        <h5 class="fw-bold text-dark mb-0">Multiplicar Cantidad</h5>
+                        <small class="text-secondary">Toque un acceso rápido o ingrese cantidad (1-99)</small>
+                    </div>
+
+                    <div class="d-flex gap-2 mb-3">
+                        <button type="button" class="btn btn-atajo-mult flex-fill" onclick="seleccionarAtajoMultiplicador(1)">x1</button>
+                        <button type="button" class="btn btn-atajo-mult flex-fill" onclick="seleccionarAtajoMultiplicador(2)">x2</button>
+                        <button type="button" class="btn btn-atajo-mult flex-fill" onclick="seleccionarAtajoMultiplicador(3)">x3</button>
+                        <button type="button" class="btn btn-atajo-mult flex-fill" onclick="seleccionarAtajoMultiplicador(4)">x4</button>
+                        <button type="button" class="btn btn-atajo-mult flex-fill" onclick="seleccionarAtajoMultiplicador(5)">x5</button>
+                    </div>
+
+                    <div class="pantalla-cubiertos" id="displayMultiplicador"></div>
+
+                    <div class="row g-2">
+                        <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumeroMultiplicador('7')">7</button></div>
+                        <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumeroMultiplicador('8')">8</button></div>
+                        <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumeroMultiplicador('9')">9</button></div>
+
+                        <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumeroMultiplicador('4')">4</button></div>
+                        <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumeroMultiplicador('5')">5</button></div>
+                        <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumeroMultiplicador('6')">6</button></div>
+
+                        <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumeroMultiplicador('1')">1</button></div>
+                        <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumeroMultiplicador('2')">2</button></div>
+                        <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumeroMultiplicador('3')">3</button></div>
+
+                        <div class="col-4"><button type="button" class="btn btn-tecla tecla-borrar w-100" onclick="borrarNumeroMultiplicador()"><i class="fa-solid fa-delete-left"></i></button></div>
+                        <div class="col-4"><button type="button" class="btn btn-tecla w-100" onclick="agregarNumeroMultiplicador('0')">0</button></div>
+                        <div class="col-4"><button type="button" id="btn-aceptar-multiplicador" class="btn btn-tecla tecla-aceptar w-100" onclick="confirmarMultiplicador()"><i class="fa-solid fa-check"></i></button></div>
+                    </div>
+
+                    <button type="button" class="btn btn-outline-secondary w-100 mt-3 fw-bold" data-bs-dismiss="modal">Cancelar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast-container position-fixed top-0 start-50 translate-middle-x p-3" style="z-index: 1090; pointer-events: none;" id="toast-container-comanda"></div>
 
     {{ consumos_previos|json_script:"consumos-data" }}
     {{ cuentas_activas|json_script:"cuentas-data" }}

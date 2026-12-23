@@ -27,12 +27,16 @@
         const container = document.getElementById('toast-container-comanda');
         if (!container) return;
 
-        const bgClass = tipo === 'success'
-            ? 'text-bg-success'
-            : (tipo === 'warning' ? 'text-bg-warning' : 'text-bg-danger');
+        const estilos = {
+            success: { bg: 'text-bg-success', close: 'btn-close btn-close-white' },
+            warning: { bg: 'text-bg-warning text-dark', close: 'btn-close' },
+            info: { bg: 'text-bg-info text-dark', close: 'btn-close' },
+            danger: { bg: 'text-bg-danger', close: 'btn-close btn-close-white' }
+        };
+        const estilo = estilos[tipo] || estilos.danger;
 
         const toastEl = document.createElement('div');
-        toastEl.className = `toast align-items-center ${bgClass} border-0 shadow`;
+        toastEl.className = `toast align-items-center ${estilo.bg} border-0 shadow`;
         toastEl.setAttribute('role', 'alert');
         toastEl.setAttribute('aria-live', 'assertive');
         toastEl.setAttribute('aria-atomic', 'true');
@@ -46,7 +50,7 @@
 
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
-        closeBtn.className = 'btn-close btn-close-white me-2 m-auto';
+        closeBtn.className = `${estilo.close} me-2 m-auto`;
         closeBtn.setAttribute('data-bs-dismiss', 'toast');
         closeBtn.setAttribute('aria-label', 'Cerrar');
 
@@ -54,7 +58,7 @@
         toastEl.appendChild(wrapper);
         container.appendChild(toastEl);
 
-        const toast = new bootstrap.Toast(toastEl, { delay: 4000 });
+        const toast = new bootstrap.Toast(toastEl, { delay: 3500 });
         toastEl.addEventListener('hidden.bs.toast', () => toastEl.remove());
         toast.show();
     }
@@ -154,9 +158,10 @@
         };
     });
 
-    let modalNotaObj, modalCubiertosObj, modalMoverObj, modalVariedadesObj, modalArmarMenuObj;
+    let modalNotaObj, modalCubiertosObj, modalMoverObj, modalVariedadesObj, modalArmarMenuObj, modalMultiplicadorObj;
     let searchTimeout;
     let valorCubiertos = '';
+    let valorMultiplicador = '';
     let menuPadreEditando = null;
     let productoPendiente = null;
     let menuArmablePendiente = null;
@@ -167,6 +172,10 @@
         modalMoverObj = new bootstrap.Modal(document.getElementById('modalMover'));
         modalVariedadesObj = new bootstrap.Modal(document.getElementById('modalVariedades'));
         modalArmarMenuObj = new bootstrap.Modal(document.getElementById('modalArmarMenu'));
+        const modalMultEl = document.getElementById('modalMultiplicador');
+        if (modalMultEl) {
+            modalMultiplicadorObj = new bootstrap.Modal(modalMultEl);
+        }
 
         document.getElementById('btn-confirmar-menu-armable').addEventListener('click', confirmarMenuArmable);
 
@@ -361,13 +370,60 @@
         }
     }
 
-    function pedirMultiplicador() {
-        const cant = prompt('Ingrese cantidad a sumar del próximo producto:', '1');
-        if (cant && !isNaN(cant) && parseInt(cant, 10) > 0) {
-            multiplicadorActivo = parseInt(cant, 10);
-            document.getElementById('txt-multiplicador').textContent = multiplicadorActivo;
-            document.getElementById('btn-multiplicador').classList.replace('btn-outline-secondary', 'btn-warning');
+    function aplicarMultiplicador(cantidad) {
+        const cantInt = parseInt(cantidad, 10);
+        if (isNaN(cantInt) || cantInt < 1 || cantInt > 99) {
+            mostrarToast('Ingrese una cantidad entre 1 y 99.', 'warning');
+            return;
         }
+        multiplicadorActivo = cantInt;
+        document.getElementById('txt-multiplicador').textContent = String(multiplicadorActivo);
+        const btnMult = document.getElementById('btn-multiplicador');
+        if (multiplicadorActivo > 1) {
+            btnMult.classList.remove('btn-outline-secondary');
+            btnMult.classList.add('btn-warning');
+        } else {
+            btnMult.classList.remove('btn-warning');
+            btnMult.classList.add('btn-outline-secondary');
+        }
+        if (modalMultiplicadorObj) {
+            modalMultiplicadorObj.hide();
+        }
+    }
+
+    function pedirMultiplicador() {
+        valorMultiplicador = '';
+        const displayMult = document.getElementById('displayMultiplicador');
+        if (displayMult) displayMult.textContent = '';
+        if (modalMultiplicadorObj) {
+            modalMultiplicadorObj.show();
+        }
+    }
+
+    function seleccionarAtajoMultiplicador(cantidad) {
+        aplicarMultiplicador(cantidad);
+    }
+
+    function agregarNumeroMultiplicador(num) {
+        if (valorMultiplicador === '' && num === '0') return;
+        if (valorMultiplicador.length >= 2) return;
+        valorMultiplicador += num;
+        const displayMult = document.getElementById('displayMultiplicador');
+        if (displayMult) displayMult.textContent = valorMultiplicador;
+    }
+
+    function borrarNumeroMultiplicador() {
+        valorMultiplicador = valorMultiplicador.slice(0, -1);
+        const displayMult = document.getElementById('displayMultiplicador');
+        if (displayMult) displayMult.textContent = valorMultiplicador;
+    }
+
+    function confirmarMultiplicador() {
+        if (valorMultiplicador === '') {
+            mostrarToast('Ingrese una cantidad entre 1 y 99.', 'warning');
+            return;
+        }
+        aplicarMultiplicador(valorMultiplicador);
     }
 
     // --- LÓGICA DE TICKET Y CUENTAS ---
@@ -505,22 +561,24 @@
             }
 
             const tdAcciones = document.createElement('td');
-            tdAcciones.className = 'text-center text-nowrap';
+            tdAcciones.className = 'text-end text-nowrap';
+            const accionesWrap = document.createElement('div');
+            accionesWrap.className = 'acciones-linea';
 
             if (item.estado === 'guardado') {
                 if (!item.es_hijo) {
                     const spanPrint = document.createElement('span');
-                    spanPrint.className = 'text-success fs-5 align-middle';
+                    spanPrint.className = 'text-success fs-5 align-middle me-1';
                     spanPrint.title = 'Comandado';
                     const iconPrint = document.createElement('i');
                     iconPrint.className = 'fa-solid fa-print';
                     spanPrint.appendChild(iconPrint);
-                    tdAcciones.appendChild(spanPrint);
+                    accionesWrap.appendChild(spanPrint);
 
                     if (cuentasActivas.length > 1) {
-                        tdAcciones.appendChild(
+                        accionesWrap.appendChild(
                             crearBotonAccion(
-                                'btn btn-sm btn-info text-white btn-accion-linea ms-1',
+                                'btn btn-sm btn-info text-white btn-accion-linea',
                                 'fa-solid fa-arrow-right-arrow-left',
                                 'Mover a otra cuenta',
                                 () => abrirModalMover(index)
@@ -528,9 +586,9 @@
                         );
                     }
                     if (mostrarBotonMas) {
-                        tdAcciones.appendChild(
+                        accionesWrap.appendChild(
                             crearBotonAccion(
-                                'btn btn-sm btn-success text-white btn-accion-linea ms-1',
+                                'btn btn-sm btn-success text-white btn-accion-linea',
                                 'fa-solid fa-plus',
                                 'Agregar opciones al menú',
                                 () => completarMenuExistente(index)
@@ -540,32 +598,34 @@
                 }
             } else {
                 if (!item.es_hijo && mostrarBotonMas) {
-                    tdAcciones.appendChild(
+                    accionesWrap.appendChild(
                         crearBotonAccion(
-                            'btn btn-sm btn-success text-white btn-accion-linea me-1',
+                            'btn btn-sm btn-success text-white btn-accion-linea',
                             'fa-solid fa-plus',
                             'Agregar opciones al menú',
                             () => completarMenuExistente(index)
                         )
                     );
                 }
-                tdAcciones.appendChild(
+                accionesWrap.appendChild(
                     crearBotonAccion(
-                        'btn btn-sm btn-warning btn-accion-linea me-1',
+                        'btn btn-sm btn-warning btn-accion-linea',
                         'fa-solid fa-pencil',
                         'Agregar Nota',
                         () => abrirNota(index)
                     )
                 );
-                tdAcciones.appendChild(
+                accionesWrap.appendChild(
                     crearBotonAccion(
-                        'btn btn-sm btn-outline-danger btn-accion-linea',
+                        'btn btn-sm btn-outline-danger btn-accion-linea btn-accion-borrar',
                         'fa-solid fa-trash-can',
                         'Eliminar',
                         (btn) => borrarDelTicket(index, btn)
                     )
                 );
             }
+
+            tdAcciones.appendChild(accionesWrap);
 
             tr.append(tdCant, tdProd, tdPrecio, tdAcciones);
             tbody.appendChild(tr);
@@ -712,7 +772,9 @@
         const cantAUsar = multiplicadorActivo;
         multiplicadorActivo = 1;
         document.getElementById('txt-multiplicador').textContent = '1';
-        document.getElementById('btn-multiplicador').classList.replace('btn-warning', 'btn-outline-secondary');
+        const btnMult = document.getElementById('btn-multiplicador');
+        btnMult.classList.remove('btn-warning');
+        btnMult.classList.add('btn-outline-secondary');
 
         productoPendiente = { codigo, nombre, precio, clase, grupo, cantidad: cantAUsar, es_menu };
 
@@ -1110,22 +1172,21 @@
                     spanProd.textContent = opcion.nproducto == null ? '' : String(opcion.nproducto);
 
                     const inputGroup = document.createElement('div');
-                    inputGroup.className = 'input-group';
-                    inputGroup.style.width = '130px';
+                    inputGroup.className = 'input-group menu-qty-group';
 
                     const btnMenos = document.createElement('button');
-                    btnMenos.className = 'btn btn-outline-danger fw-bold';
+                    btnMenos.className = 'btn btn-outline-danger fw-bold btn-menu-qty';
                     btnMenos.type = 'button';
                     btnMenos.textContent = '-';
                     btnMenos.addEventListener('click', () => restarOpcionMenu(categoria, opcionId));
 
                     const spanQty = document.createElement('span');
-                    spanQty.className = 'form-control text-center fw-bold bg-light';
+                    spanQty.className = 'form-control text-center fw-bold bg-light menu-qty-display';
                     spanQty.id = `qty-span-${opcionId}`;
                     spanQty.textContent = '0';
 
                     const btnMas = document.createElement('button');
-                    btnMas.className = 'btn btn-outline-success fw-bold';
+                    btnMas.className = 'btn btn-outline-success fw-bold btn-menu-qty';
                     btnMas.type = 'button';
                     btnMas.dataset.action = 'sumar-opcion';
                     btnMas.textContent = '+';
@@ -1408,6 +1469,10 @@
     window.accionarCierre = accionarCierre;
     window.subirNivel = subirNivel;
     window.pedirMultiplicador = pedirMultiplicador;
+    window.seleccionarAtajoMultiplicador = seleccionarAtajoMultiplicador;
+    window.agregarNumeroMultiplicador = agregarNumeroMultiplicador;
+    window.borrarNumeroMultiplicador = borrarNumeroMultiplicador;
+    window.confirmarMultiplicador = confirmarMultiplicador;
     window.cancelarVariedad = cancelarVariedad;
     window.guardarNota = guardarNota;
     window.agregarNumeroCubierto = agregarNumeroCubierto;
