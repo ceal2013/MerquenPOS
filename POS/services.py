@@ -250,6 +250,69 @@ def obtener_cuenta_activa(punto, numero_mesa):
         fila = cursor.fetchone()
         return fila[0] if fila else None
 
+def validar_acceso_folio(folio, usuario, punto=None, numero_mesa=None):
+    """Valida que un folio exista, esté activo y pertenezca al usuario o a un supervisor.
+
+    Args:
+        folio (str): Número de folio a verificar.
+        usuario (dict): Datos de sesión en `request.session['usuario_activo']`.
+        punto (str | None): Si se indica, exige coincidencia con `CtasMesas.Punto`.
+        numero_mesa (str | None): Si se indica, exige coincidencia con `CtasMesas.Mesa`.
+
+    Returns:
+        dict: Metadatos verificados de la cuenta (`punto`, `mesa`, `garzon`).
+
+    Raises:
+        ValueError: Si falta el folio.
+        PermissionError: Si la sesión es inválida, la cuenta no está activa,
+                         no coincide con punto/mesa o pertenece a otro garzón.
+    """
+    folio_limpio = str(folio or '').strip()
+    if not folio_limpio:
+        raise ValueError("El folio es obligatorio.")
+
+    if not isinstance(usuario, dict) or usuario.get('id') is None:
+        raise PermissionError("Sesión de usuario inválida.")
+
+    with connection.cursor() as cursor:
+        sql = """
+            SELECT TOP 1 Punto, Mesa, Garzon
+            FROM CtasMesas
+            WHERE Folio = %s
+              AND Status = '0'
+              AND (sw IS NULL OR sw = '' OR sw = '0')
+        """
+        cursor.execute(sql, [folio_limpio])
+        fila = cursor.fetchone()
+
+    if not fila:
+        raise PermissionError("La cuenta indicada no existe o no se encuentra activa.")
+
+    punto_bd = str(fila[0] or '').strip()
+    mesa_bd = str(fila[1] or '').strip()
+    garzon_cuenta = str(fila[2] or '').strip()
+
+    if punto is not None and str(punto).strip() != punto_bd:
+        raise PermissionError("El folio no corresponde al punto de venta indicado.")
+
+    if numero_mesa is not None and str(numero_mesa).strip() != mesa_bd:
+        raise PermissionError("El folio no corresponde a la mesa indicada.")
+
+    es_privilegiado = (
+        str(usuario.get('es_admin', '')).strip().upper() == 'S'
+        or str(usuario.get('es_supervisor', '')).strip().upper() == 'S'
+    )
+    if not es_privilegiado:
+        garzon_usuario = str(obtener_garzon_usuario(usuario['id'])).strip()
+        if garzon_cuenta != garzon_usuario:
+            raise PermissionError("No tiene permisos para operar sobre la cuenta de otro garzón.")
+
+    return {
+        'punto': punto_bd,
+        'mesa': mesa_bd,
+        'garzon': garzon_cuenta,
+    }
+
 def verificar_tiene_consumos(folio):
     """Verifica si una cuenta (folio) tiene productos consumidos.
 
@@ -915,7 +978,7 @@ def agregar_producto_consumo(folio, punto, cuenta, usuario_id, producto_padre, o
             if fila:
                 subindice = fila[0]
                 cursor.execute("UPDATE Consumos SET Cantidad = Cantidad + %s WHERE SubIndice = %s", [cantidad_padre, subindice])
-                return
+                return {'indice': subindice, 'subindice': subindice, 'agrupado': True, 'opciones': []}
 
         # CASO 2: Es un producto nuevo (simple o padre de menú). Se inserta.
         # CORRECCIÓN BUG MESA: Usamos fetchone() de manera directa sin depender de rowcount
@@ -952,6 +1015,7 @@ def agregar_producto_consumo(folio, punto, cuenta, usuario_id, producto_padre, o
         cursor.execute("UPDATE Consumos SET Indice = %s WHERE SubIndice = %s", [subindice_padre, subindice_padre])
 
         # CASO 3: Si hay opciones (hijos), se insertan.
+        opciones_insertadas = []
         if opciones:
             sql_insert_hijo = """
                 INSERT INTO Consumos (
@@ -959,7 +1023,9 @@ def agregar_producto_consumo(folio, punto, cuenta, usuario_id, producto_padre, o
                     Status, Folio, Fecha, Turno, Clase, Comanda, Flag,
                     Cuenta, Id, mClase, mGrupo, mCodigo, Indice, Valorreal,
                     Menu, Hora, Nota, Pc, ValorUsd, ValorUsdReal
-                ) VALUES ( 
+                )
+                OUTPUT INSERTED.SubIndice
+                VALUES ( 
                     %s, %s, %s, %s, %s, %s, '', '', '',
                     '0', %s, %s, %s, %s, '', '0',
                     %s, %s, %s, %s, %s, %s, %s,
@@ -978,6 +1044,15 @@ def agregar_producto_consumo(folio, punto, cuenta, usuario_id, producto_padre, o
                     0,
                     opcion.get('nota', '')
                 ])
+                sub_hijo = cursor.fetchone()[0]
+                opciones_insertadas.append({'indice': subindice_padre, 'subindice': sub_hijo})
+
+        return {
+            'indice': subindice_padre,
+            'subindice': subindice_padre,
+            'agrupado': False,
+            'opciones': opciones_insertadas,
+        }
 
 
 @transaction.atomic
@@ -1022,7 +1097,9 @@ def agregar_opciones_a_menu_existente(folio, punto, cuenta, usuario_id, indice_p
                 Status, Folio, Fecha, Turno, Clase, Comanda, Flag,
                 Cuenta, Id, mClase, mGrupo, mCodigo, Indice, Valorreal,
                 Menu, Hora, Nota, Pc, ValorUsd, ValorUsdReal
-            ) VALUES (
+            )
+            OUTPUT INSERTED.SubIndice
+            VALUES (
                 %s, %s, %s, %s, %s, %s, '', '', '',
                 '0', %s, %s, %s, %s, '', '0',
                 %s, %s, %s, %s, %s, %s, %s,
@@ -1031,6 +1108,7 @@ def agregar_opciones_a_menu_existente(folio, punto, cuenta, usuario_id, indice_p
         """
         
         # 3. Iterar e insertar cada opción.
+        opciones_insertadas = []
         for opcion in opciones:
             cant_op = float(opcion['cantidad'])
             cursor.execute(sql_insert_hijo, [
@@ -1042,23 +1120,49 @@ def agregar_opciones_a_menu_existente(folio, punto, cuenta, usuario_id, indice_p
                 0,
                 opcion.get('nota', '')
             ])
+            sub_hijo = cursor.fetchone()[0]
+            opciones_insertadas.append({'indice': indice_padre, 'subindice': sub_hijo})
 
-def borrar_producto_consumo(folio, producto, clase, grupo, cuenta, nota):
-    """Elimina un producto de la comanda si aún no ha sido comandado.
+        return {'indice_padre': indice_padre, 'opciones': opciones_insertadas}
 
-    Borra un registro de la tabla `Consumos` que coincida con los parámetros
-    proporcionados (incluyendo cuenta y nota), solo si su `Flag` es '0'
-    o nulo (no comandado).
+@transaction.atomic
+def borrar_producto_consumo(folio, producto=None, clase=None, grupo=None, cuenta='1', nota='', subindice=None, indice_menu=None):
+    """Elimina un producto o menú completo de la comanda si aún no ha sido comandado.
 
-    Args:
-        folio (str): Folio de la cuenta.
-        producto (str): Código del producto a borrar.
-        clase (str): Código de la familia del producto.
-        grupo (str): Código del grupo del producto.
-        cuenta (str): La sub-cuenta a la que pertenece el producto.
-        nota (str): La nota asociada al producto (importante para diferenciar).
+    Prioriza identificadores reales (`indice_menu` para borrar padre e hijos en
+    bloque, o `subindice` para un ítem puntual) y mantiene compatibilidad con
+    la búsqueda por clave compuesta cuando no se informan identificadores.
+    Solo elimina registros cuyo `Flag` es '0', vacío o NULL.
     """
     with connection.cursor() as cursor:
+        if indice_menu is not None:
+            try:
+                indice_int = int(indice_menu)
+            except (ValueError, TypeError):
+                raise ValueError("El identificador del menú no es válido.")
+            sql = """
+                DELETE FROM Consumos
+                WHERE Folio = %s
+                  AND Indice = %s
+                  AND (Flag = '0' OR Flag IS NULL OR Flag = '')
+            """
+            cursor.execute(sql, [folio, indice_int])
+            return
+
+        if subindice is not None:
+            try:
+                subindice_int = int(subindice)
+            except (ValueError, TypeError):
+                raise ValueError("El identificador del producto no es válido.")
+            sql = """
+                DELETE FROM Consumos
+                WHERE Folio = %s
+                  AND SubIndice = %s
+                  AND (Flag = '0' OR Flag IS NULL OR Flag = '')
+            """
+            cursor.execute(sql, [folio, subindice_int])
+            return
+
         sql = """
             DELETE FROM Consumos 
             WHERE Folio = %s 
@@ -1071,9 +1175,24 @@ def borrar_producto_consumo(folio, producto, clase, grupo, cuenta, nota):
         """
         cursor.execute(sql, [folio, producto, clase, grupo, cuenta, nota])
 
-def actualizar_nota_consumo(folio, producto, clase, grupo, cuenta, nota_antigua, nota_nueva):
+def actualizar_nota_consumo(folio, producto=None, clase=None, grupo=None, cuenta='1', nota_antigua='', nota_nueva='', subindice=None):
     """Actualiza la nota de un producto no comandado."""
     with connection.cursor() as cursor:
+        if subindice is not None:
+            try:
+                subindice_int = int(subindice)
+            except (ValueError, TypeError):
+                raise ValueError("El identificador del producto no es válido.")
+            sql = """
+                UPDATE Consumos
+                SET Nota = %s
+                WHERE Folio = %s
+                  AND SubIndice = %s
+                  AND (Flag = '0' OR Flag IS NULL OR Flag = '')
+            """
+            cursor.execute(sql, [nota_nueva, folio, subindice_int])
+            return
+
         sql = """
             UPDATE Consumos 
             SET Nota = %s 
@@ -1099,14 +1218,17 @@ def comandar_ticket(folio):
 
     with connection.cursor() as cursor:
         
-        # PASO 1: Obtener productos no comandados (Nuevos)
+        # PASO 1: Obtener productos no comandados (Nuevos) con bloqueo de fila/actualización
         sql_nuevos = """
             SELECT 
                 c.Indice, c.SubIndice, c.Cantidad, c.Folio, c.Nota,
                 p.NProducto, p.Despacho, p.Despacho2, c.Menu
-            FROM Consumos c
+            FROM Consumos c WITH (UPDLOCK, ROWLOCK)
             JOIN Productos p ON c.Producto = p.Producto AND c.Clase = p.Clase AND c.Grupo = p.Grupo
-            WHERE c.Folio = %s AND (c.Flag = '0' OR c.Flag IS NULL OR c.Flag = '')
+            WHERE c.Folio = %s
+              AND c.Status = '0'
+              AND (c.sw IS NULL OR c.sw = '' OR c.sw = '0')
+              AND (c.Flag = '0' OR c.Flag IS NULL OR c.Flag = '')
         """
         cursor.execute(sql_nuevos, [folio])
         nuevos = cursor.fetchall()
@@ -1217,13 +1339,17 @@ def comandar_ticket(folio):
                 """
                 cursor.executemany(sql_insert_despacho, datos)
 
-        # PASO 5: Marcar comandados (Esto no afectará al Padre Rescatado porque ya era Flag='1')
-        sql_update_flag = """
+        # PASO 5: Marcar comandados únicamente los SubIndice bloqueados en esta transacción
+        subindices_nuevos = [row[1] for row in nuevos]
+        placeholders_sub = ','.join(['%s'] * len(subindices_nuevos))
+        sql_update_flag = f"""
             UPDATE Consumos 
             SET Flag = '1' 
-            WHERE Folio = %s AND (Flag = '0' OR Flag IS NULL OR Flag = '')
+            WHERE Folio = %s
+              AND SubIndice IN ({placeholders_sub})
+              AND (Flag = '0' OR Flag IS NULL OR Flag = '')
         """
-        cursor.execute(sql_update_flag, [folio])
+        cursor.execute(sql_update_flag, [folio] + subindices_nuevos)
 
 def mover_producto_cuenta(folio, indice, cuenta_destino):
     """
@@ -1235,12 +1361,22 @@ def mover_producto_cuenta(folio, indice, cuenta_destino):
         indice (int): El Indice del grupo de productos a mover.
         cuenta_destino (str): La sub-cuenta de destino del producto.
     """
+    try:
+        indice_int = int(indice)
+    except (ValueError, TypeError):
+        raise ValueError("El índice del producto no es válido.")
+    if indice_int <= 0:
+        raise ValueError("El índice del producto debe ser mayor a 0.")
+
+    destino_str = str(cuenta_destino or '').strip()
+    if not destino_str:
+        raise ValueError("La cuenta de destino es obligatoria.")
+
     with connection.cursor() as cursor:
-        # CORRECCIÓN: Se elimina el filtro por 'cuenta_origen' para mover el bloque
-        # completo (padre e hijos) por 'Indice', sin importar en qué sub-cuenta estén.
+        # Se mueve el bloque completo (padre e hijos) por 'Indice', sin filtrar por cuenta de origen.
         sql = """
             UPDATE Consumos 
             SET Cuenta = %s 
             WHERE Folio = %s AND Indice = %s AND (sw IS NULL OR sw = '' OR sw = '0')
         """
-        cursor.execute(sql, [cuenta_destino, folio, indice])
+        cursor.execute(sql, [destino_str, folio, indice_int])
