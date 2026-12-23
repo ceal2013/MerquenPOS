@@ -24,20 +24,27 @@ body {
     display: flex;
     flex-direction: column;
     min-height: 100vh; /* Permite empujar el footer hacia abajo */
+    overflow-x: clip;
 }
 
 /* --- BARRA SUPERIOR (TOPBAR) --- */
-.topbar { background-color: white; box-shadow: 0 2px 10px rgba(0,0,0,0.05); padding: 10px 20px; }
-.info-turno { font-size: 1rem; color: #334155; background-color: #f8fafc; padding: 6px 18px; border-radius: 30px; font-weight: 600; border: 1px solid #e2e8f0; }
+.topbar { background-color: white; box-shadow: 0 2px 10px rgba(0,0,0,0.05); padding: 10px 16px; }
+.topbar .btn { touch-action: manipulation; user-select: none; -webkit-tap-highlight-color: transparent; }
+.info-turno { font-size: 1rem; color: #334155; background-color: #f8fafc; padding: 6px 14px; border-radius: 30px; font-weight: 600; border: 1px solid #e2e8f0; }
 .info-turno i { color: var(--color-primario); }
 
 /* --- PESTAÑAS (PUNTOS DE VENTA) --- */
-.nav-tabs { border-bottom: 2px solid #e2e8f0; margin-bottom: 15px; }
-.nav-tabs .nav-link { color: #64748b; font-weight: 600; font-size: 1rem; border: none; padding: 12px 20px; border-bottom: 3px solid transparent; touch-action: manipulation; }
+.nav-tabs { border-bottom: 2px solid #e2e8f0; margin-bottom: 15px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+.nav-tabs .nav-link { color: #64748b; font-weight: 600; font-size: 1rem; border: none; padding: 12px 20px; border-bottom: 3px solid transparent; white-space: nowrap; touch-action: manipulation; user-select: none; -webkit-tap-highlight-color: transparent; }
 .nav-tabs .nav-link.active { color: var(--color-primario); background-color: transparent; border-bottom: 3px solid var(--color-primario); }
 
+@media (max-width: 767.98px) {
+    .nav-tabs { justify-content: flex-start !important; }
+    .info-turno { font-size: 0.9rem; padding: 5px 10px; }
+}
+
 /* --- TARJETAS DE MESAS --- */
-.mesa-card { border-radius: 10px; text-align: center; padding: 15px 5px; cursor: pointer; transition: transform 0.1s, box-shadow 0.1s; position: relative; height: 100%; display: flex; flex-direction: column; justify-content: center; box-shadow: 0 2px 4px rgba(0,0,0,0.05); user-select: none; touch-action: manipulation; }
+.mesa-card { border-radius: 10px; text-align: center; padding: 15px 5px; cursor: pointer; transition: transform 0.1s, box-shadow 0.1s; position: relative; height: 100%; display: flex; flex-direction: column; justify-content: center; box-shadow: 0 2px 4px rgba(0,0,0,0.05); user-select: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .mesa-card:active { transform: scale(0.96); } /* Efecto de hundimiento al hacer clic */
 
 /* Textos internos de la mesa */
@@ -81,8 +88,9 @@ body {
 
 /* --- ESTILOS DEL MODAL (TECLADO DE CUBIERTOS) --- */
 .pantalla-cubiertos { background-color: #f1f5f9; border: 2px solid #e2e8f0; border-radius: 12px; padding: 10px 20px; font-size: 2.5rem; font-weight: 700; color: var(--color-primario); text-align: right; margin-bottom: 15px; height: 70px; display: flex; align-items: center; justify-content: flex-end; }
-.btn-tecla { height: 60px; font-size: 1.5rem; font-weight: bold; border-radius: 12px; color: #334155; background-color: white; border: 2px solid #e2e8f0; transition: all 0.1s; touch-action: manipulation; }
+.btn-tecla { height: 60px; font-size: 1.5rem; font-weight: bold; border-radius: 12px; color: #334155; background-color: white; border: 2px solid #e2e8f0; transition: all 0.1s; touch-action: manipulation; user-select: none; -webkit-tap-highlight-color: transparent; }
 .btn-tecla:active { background-color: #f1f5f9; transform: scale(0.95); border-color: #cbd5e1; }
 .tecla-borrar { color: #ef4444; }
 .tecla-aceptar { background-color: #10b981; color: white; border: none; }
 .tecla-aceptar:active { background-color: #059669; }
+.toast-container .toast { pointer-events: auto; }

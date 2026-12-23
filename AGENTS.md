@@ -61,6 +61,8 @@ MerquenPOS/
 └── static/
     ├── logomerquen.png           # Logotipo corporativo
     ├── merquenpos.ico            # Favicon del sistema
+    ├── manifest.json             # Manifiesto PWA ligero (modo standalone, sin Service Worker)
+    ├── icons/                    # Íconos PNG cuadrados para pantalla de inicio (192x192, 512x512)
     ├── POS/                      # CSS y JS propios cacheables por IIS
     │   ├── css/                  # mesas.css, comanda.css
     │   └── js/                   # mesas.js, comanda.js
