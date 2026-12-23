@@ -62,7 +62,6 @@ if csrf_trusted_env:
 # Application definition
 
 INSTALLED_APPS = [
-    'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
@@ -117,6 +116,23 @@ DATABASES = {
         },
     }
 }
+
+# Caché en memoria local (compatible con wfastcgi/IIS sin servicios externos)
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'merquenpos-local-cache',
+        'OPTIONS': {
+            'MAX_ENTRIES': 2000,
+        },
+    }
+}
+
+# TTL en segundos para caché de catálogo de solo lectura (0 para desactivar)
+try:
+    CATALOG_CACHE_TTL = max(0, int(os.environ.get('CATALOG_CACHE_TTL', '120')))
+except ValueError:
+    CATALOG_CACHE_TTL = 120
 
 
 # Password validation

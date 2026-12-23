@@ -1,5 +1,15 @@
+from django.conf import settings
+from django.core.cache import cache
 from django.db import connection, transaction
 from collections import defaultdict
+
+
+def _get_catalog_cache_ttl():
+    """Retorna el TTL en segundos para el caché de catálogo (0 desactiva el caché)."""
+    try:
+        return max(0, int(getattr(settings, 'CATALOG_CACHE_TTL', 120)))
+    except (ValueError, TypeError):
+        return 0
 
 # =====================================================================
 # BLOQUE 1: CONFIGURACIÓN GLOBAL Y LOGIN
@@ -671,6 +681,13 @@ def get_familias_punto(punto):
         list[dict]: Una lista de diccionarios, cada uno representando una
                     familia con su 'clase' (código) y 'nombre'.
     """
+    ttl = _get_catalog_cache_ttl()
+    cache_key = f"pos:catalog:familias:{str(punto).strip()}"
+    if ttl > 0:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
     with connection.cursor() as cursor:
         sql = """
             SELECT DISTINCT f.Clase, f.NClase
@@ -680,7 +697,11 @@ def get_familias_punto(punto):
             ORDER BY f.NClase
         """
         cursor.execute(sql, [punto])
-        return [{'clase': f[0], 'nombre': f[1].strip()} for f in cursor.fetchall()]
+        resultado = [{'clase': f[0], 'nombre': f[1].strip()} for f in cursor.fetchall()]
+
+    if ttl > 0:
+        cache.set(cache_key, resultado, ttl)
+    return resultado
 
 def get_grupos_punto(punto, clase):
     """Obtiene los grupos de productos vigentes para una familia y punto de venta.
@@ -697,6 +718,13 @@ def get_grupos_punto(punto, clase):
         list[dict]: Una lista de diccionarios, cada uno representando un
                     grupo con su 'grupo' (código) y 'nombre'.
     """
+    ttl = _get_catalog_cache_ttl()
+    cache_key = f"pos:catalog:grupos:{str(punto).strip()}:{str(clase).strip()}"
+    if ttl > 0:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
     with connection.cursor() as cursor:
         sql = """
             SELECT g.Grupo, g.NGrupo
@@ -706,7 +734,11 @@ def get_grupos_punto(punto, clase):
             ORDER BY g.NGrupo
         """
         cursor.execute(sql, [punto, clase])
-        return [{'grupo': f[0], 'nombre': f[1].strip()} for f in cursor.fetchall()]
+        resultado = [{'grupo': f[0], 'nombre': f[1].strip()} for f in cursor.fetchall()]
+
+    if ttl > 0:
+        cache.set(cache_key, resultado, ttl)
+    return resultado
 
 def get_productos_grupo(punto, clase, grupo):
     """Obtiene los productos de un grupo con precios específicos del punto de venta.
@@ -724,6 +756,13 @@ def get_productos_grupo(punto, clase, grupo):
         list[dict]: Una lista de diccionarios, cada uno representando un
                     producto con 'codigo', 'nombre', 'precio' y 'es_menu'.
     """
+    ttl = _get_catalog_cache_ttl()
+    cache_key = f"pos:catalog:productos:{str(punto).strip()}:{str(clase).strip()}:{str(grupo).strip()}"
+    if ttl > 0:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
     with connection.cursor() as cursor:
         sql = """
             SELECT 
@@ -743,13 +782,23 @@ def get_productos_grupo(punto, clase, grupo):
             ORDER BY p.NProducto
         """
         cursor.execute(sql, [punto, clase, grupo])
-        # MEJORA: Se usa str().strip() en el campo 'Menu' (f[3]) para asegurar la correcta
-        # detección del flag 'es_menu', incluso si la base de datos devuelve espacios
-        # adicionales (ej. en campos de tipo CHAR).
-        return [{'codigo': f[0], 'nombre': f[1].strip(), 'precio': float(f[2]), 'es_menu': str(f[3]).strip() == '1'} for f in cursor.fetchall()]
+        # Se usa str().strip() en el campo 'Menu' (f[3]) para asegurar la correcta
+        # detección del flag 'es_menu' ante espacios de columnas CHAR legacy.
+        resultado = [{'codigo': f[0], 'nombre': f[1].strip(), 'precio': float(f[2]), 'es_menu': str(f[3]).strip() == '1'} for f in cursor.fetchall()]
+
+    if ttl > 0:
+        cache.set(cache_key, resultado, ttl)
+    return resultado
 
 def obtener_variedades_producto(clase, grupo, producto):
     """Obtiene la lista de variedades predefinidas para un producto específico."""
+    ttl = _get_catalog_cache_ttl()
+    cache_key = f"pos:catalog:variedades:{str(clase).strip()}:{str(grupo).strip()}:{str(producto).strip()}"
+    if ttl > 0:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
     with connection.cursor() as cursor:
         sql = """
             SELECT Variedad 
@@ -758,7 +807,11 @@ def obtener_variedades_producto(clase, grupo, producto):
         """
         cursor.execute(sql, [clase, grupo, producto])
         # Limpiamos espacios en blanco extra que deja Visual Basic en los CHAR
-        return [fila[0].strip() for fila in cursor.fetchall()]
+        resultado = [fila[0].strip() for fila in cursor.fetchall()]
+
+    if ttl > 0:
+        cache.set(cache_key, resultado, ttl)
+    return resultado
 
 def obtener_opciones_menu(clase, grupo, producto):
     """
@@ -779,6 +832,13 @@ def obtener_opciones_menu(clase, grupo, producto):
               cada uno representando un producto de opción. Retorna un
               diccionario vacío si no se encuentran opciones.
     """
+    ttl = _get_catalog_cache_ttl()
+    cache_key = f"pos:catalog:menu_opciones:{str(clase).strip()}:{str(grupo).strip()}:{str(producto).strip()}"
+    if ttl > 0:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
     categorias_menu = {
         '0': 'Aperitivos',
         '1': 'Entradas',
@@ -817,7 +877,9 @@ def obtener_opciones_menu(clase, grupo, producto):
                 'producto': fila[4].strip(),
                 'valor': float(fila[5])
             })
-            
+
+    if ttl > 0:
+        cache.set(cache_key, opciones_agrupadas, ttl)
     return opciones_agrupadas
 
 def buscar_productos_por_nombre(punto, termino):
