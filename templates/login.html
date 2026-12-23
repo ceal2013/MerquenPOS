@@ -4,9 +4,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#8B1E1E">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>MerquenPOS - Iniciar Sesión</title>
     
     <link rel="icon" href="{% static 'merquenpos.ico' %}" type="image/x-icon">
+    <link rel="apple-touch-icon" href="{% static 'icons/icon-192.png' %}">
+    <link rel="manifest" href="{% static 'manifest.json' %}">
     
     <link href="{% static 'vendor/bootstrap/css/bootstrap.min.css' %}" rel="stylesheet">
     
@@ -76,6 +82,8 @@
             background-color: #f8fafc;
             color: #334155;
             transition: border-color 0.2s, box-shadow 0.2s;
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
         }
 
         .form-control-tablet:focus, .form-select-tablet:focus {
@@ -96,11 +104,18 @@
             text-transform: uppercase;
             letter-spacing: 1px;
             transition: all 0.2s;
+            touch-action: manipulation;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
         }
 
         .btn-merquen:hover {
             background-color: var(--color-boton-hover);
             color: white;
+        }
+
+        .btn-merquen:active {
+            transform: scale(0.98);
         }
     </style>
 </head>
