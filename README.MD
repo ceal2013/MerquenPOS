@@ -115,7 +115,7 @@ DB_HOST=localhost\SQLEXPRESS
 python manage.py runserver 0.0.0.0:8000
 ```
 
-> **Tip:** Usar `0.0.0.0:8000` permite acceder a la aplicación desde tablets o teléfonos conectados a la misma red Wi-Fi ingresando `http://<IP-DEL-SERVIDOR>:8000`.
+> **Tip:** Usar `0.0.0.0:8000` permite acceder a la aplicación desde tablets o teléfonos conectados a la misma red Wi-Fi ingresando `http://<IP-DEL-SERVIDOR>:8000`. En tablets Android/iPad puedes usar **"Agregar a pantalla de inicio"** para abrir MerquenPOS en modo pantalla completa (`standalone`).
 
 ---
 

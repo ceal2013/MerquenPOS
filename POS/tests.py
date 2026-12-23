@@ -415,6 +415,7 @@ class TemplateContrastTests(SimpleTestCase):
         self.assertContains(response, '--color-boton: #10b981;')
         self.assertContains(response, '--color-fondo: #f1f5f9;')
         self.assertContains(response, 'vendor/bootstrap/css/bootstrap.min.css')
+        self.assertContains(response, 'manifest.json')
         self.assertNotContains(response, 'cdn.jsdelivr.net')
         self.assertNotContains(response, 'fonts.googleapis.com')
 
@@ -431,6 +432,7 @@ class TemplateContrastTests(SimpleTestCase):
         self.assertContains(response, 'vendor/fontawesome/css/all.min.css')
         self.assertContains(response, 'POS/css/mesas.css')
         self.assertContains(response, 'POS/js/mesas.js')
+        self.assertContains(response, 'manifest.json')
         self.assertContains(response, 'opacity: 0.7;')
         self.assertNotContains(response, 'cdn.jsdelivr.net')
         self.assertNotContains(response, 'cdnjs.cloudflare.com')
@@ -461,6 +463,8 @@ class TemplateContrastTests(SimpleTestCase):
         self.assertContains(response, 'vendor/fontawesome/css/all.min.css')
         self.assertContains(response, 'POS/css/comanda.css')
         self.assertContains(response, 'POS/js/comanda.js')
+        self.assertContains(response, 'manifest.json')
+        self.assertContains(response, 'id="modalMultiplicador"')
         self.assertContains(response, 'data-folio="1001"')
         self.assertContains(response, 'data-punto="01"')
         self.assertNotContains(response, 'cdn.jsdelivr.net')
@@ -579,6 +583,35 @@ class StaticAssetsAndOfflineTests(SimpleTestCase):
             js_content = (base / js_rel).read_text(encoding='utf-8')
             self.assertNotIn('{{', js_content, msg=f"Etiqueta Django '{{{{' detectada en {js_rel}")
             self.assertNotIn('{%', js_content, msg=f"Etiqueta Django '{{%' detectada en {js_rel}")
+            for dialog_fn in ('alert(', 'prompt(', 'confirm('):
+                self.assertNotIn(dialog_fn, js_content, msg=f"Diálogo nativo '{dialog_fn}' detectado en {js_rel}")
+
+    def test_pwa_manifest_and_touch_ergonomics_css(self):
+        base = Path(settings.BASE_DIR)
+        manifest_path = base / 'static' / 'manifest.json'
+        self.assertTrue(manifest_path.is_file(), msg="Falta static/manifest.json")
+
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        self.assertEqual(manifest.get('display'), 'standalone')
+        self.assertEqual(manifest.get('start_url'), '/')
+        self.assertTrue(manifest.get('icons'), msg="manifest.json debe definir al menos un ícono")
+
+        for icon in manifest['icons']:
+            src = icon.get('src', '')
+            self.assertTrue(src.startswith('/static/'), msg=f"Ruta de ícono inesperada: {src}")
+            rel_icon = src[len('/static/'):]
+            icon_file = base / 'static' / rel_icon
+            self.assertTrue(icon_file.is_file(), msg=f"Ícono declarado en manifest no existe: {rel_icon}")
+            self.assertGreater(icon_file.stat().st_size, 0)
+
+        for css_rel in ('static/POS/css/mesas.css', 'static/POS/css/comanda.css'):
+            css_content = (base / css_rel).read_text(encoding='utf-8')
+            self.assertIn('touch-action: manipulation', css_content, msg=f"Falta touch-action en {css_rel}")
+
+        for tpl_rel in ('templates/login.html', 'templates/POS/mesas.html', 'templates/POS/comanda.html'):
+            tpl_content = (base / tpl_rel).read_text(encoding='utf-8')
+            self.assertIn("manifest.json", tpl_content, msg=f"Falta enlace a manifest.json en {tpl_rel}")
+            self.assertNotIn('serviceWorker', tpl_content, msg=f"No debe registrarse Service Worker en {tpl_rel}")
 
 
 class SettingsConfigurationTests(SimpleTestCase):
