@@ -44,6 +44,13 @@ def login_global_view(request):
         
         if datos_usuario:
             cache.delete(cache_key)
+            pc_anterior = request.session.get('web_pc_id')
+            if isinstance(pc_anterior, str) and pc_anterior.strip().startswith('WEB_'):
+                try:
+                    services.liberar_bloqueos_sesion(pc_anterior.strip())
+                except Exception:
+                    logger.exception('Error al liberar bloqueos previos de ControlMesas durante login')
+
             # Mejora de seguridad: Rotamos la clave de sesión para prevenir "session fixation".
             # Esto genera un nuevo ID de sesión, invalidando el anterior.
             request.session.cycle_key()
