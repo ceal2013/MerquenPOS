@@ -7,9 +7,35 @@ import json
 import logging
 
 from . import services
-from MerquenPOS.decorators import custom_login_required
+from MerquenPOS.decorators import custom_login_required, obtener_web_pc_id
 
 logger = logging.getLogger(__name__)
+
+
+def _extraer_punto_mesa(meta, data=None, fallback_punto='', fallback_mesa=''):
+    """Obtiene `(punto, mesa)` priorizando los metadatos validados de `CtasMesas`."""
+    punto = ''
+    mesa = ''
+    if isinstance(meta, dict):
+        punto = str(meta.get('punto') or '').strip()
+        mesa = str(meta.get('mesa') or '').strip()
+    if not punto and isinstance(data, dict):
+        punto = str(data.get('punto') or '').strip()
+    if not mesa and isinstance(data, dict):
+        mesa = str(data.get('mesa') or '').strip()
+    if not punto:
+        punto = str(fallback_punto or '').strip()
+    if not mesa:
+        mesa = str(fallback_mesa or '').strip()
+    return punto, mesa
+
+
+def _lock_lost_response(mensaje='Se perdió el bloqueo exclusivo de la mesa.'):
+    """Retorna HTTP 409 estandarizado cuando la sesión ya no posee la mesa."""
+    return JsonResponse(
+        {'status': 'lock_lost', 'error': mensaje, 'message': mensaje},
+        status=409,
+    )
 
 
 def _method_not_allowed(allowed='POST'):
@@ -50,6 +76,8 @@ def seleccion_mesas_view(request):
     ========================================================
     """
     usuario = request.session['usuario_activo']
+    web_pc_id = obtener_web_pc_id(request)
+    services.liberar_bloqueos_sesion(web_pc_id)
     puntos_bd = services.getPuntosVenta()
     
     if not puntos_bd:
@@ -96,6 +124,7 @@ def abrir_mesa_view(request, punto, numero):
     ========================================================
     """
     usuario = request.session['usuario_activo']
+    web_pc_id = obtener_web_pc_id(request)
     
     # 1. Verificamos si la mesa YA tiene una cuenta abierta (Status = '0')
     folio_activo = services.obtener_cuenta_activa(punto, numero)
@@ -113,8 +142,12 @@ def abrir_mesa_view(request, punto, numero):
         if not tiene_consumos:
             if request.method == 'POST':
                 if request.POST.get('accion') == 'anular':
+                    if not services.verificar_bloqueo_activo_mesa(punto, numero, web_pc_id, requerir_propio=False):
+                        messages.warning(request, f"La Mesa {numero} está siendo utilizada en otro dispositivo.")
+                        return redirect('seleccion_mesas')
                     try:
                         services.anular_cuenta(folio_activo, permitir_con_consumos=False)
+                        services.liberar_bloqueo_mesa(punto, numero, web_pc_id)
                     except ValueError as ve:
                         messages.error(request, str(ve))
                     return redirect('seleccion_mesas')
@@ -126,15 +159,24 @@ def abrir_mesa_view(request, punto, numero):
         # Si la mesa está abierta Y TIENE PRODUCTOS, entra directo a la comanda
         return redirect('comanda', punto=punto, numero=numero, folio=folio_activo)
 
-    # 2. LÓGICA DE MESA LIBRE: Si envían los cubiertos (POST), creamos la cuenta nueva
+    # 2. LÓGICA DE MESA LIBRE: Si envían los cubiertos (POST), adquirimos bloqueo y creamos la cuenta
     if request.method == 'POST':
         cubiertos = request.POST.get('cubiertos', 1)
         id_usuario = usuario['id']
+        bloqueo = services.adquirir_bloqueo_mesa(punto, numero, id_usuario, web_pc_id)
+        if not bloqueo.get('ok'):
+            usuario_bloq = bloqueo.get('usuario_bloqueo') or 'otro usuario'
+            messages.warning(request, f"MESA OCUPADA: siendo utilizada por {usuario_bloq}.")
+            return redirect('seleccion_mesas')
         try:
             nuevo_folio = services.crear_nueva_cuenta(punto, numero, id_usuario, cubiertos)
         except ValueError as ve:
+            services.liberar_bloqueo_mesa(punto, numero, web_pc_id)
             messages.error(request, str(ve))
             return redirect('seleccion_mesas')
+        except Exception:
+            services.liberar_bloqueo_mesa(punto, numero, web_pc_id)
+            raise
         return redirect('comanda', punto=punto, numero=numero, folio=nuevo_folio)
 
     # 3. El ingreso de cubiertos se gestiona vía modal táctil en mesas.html.
@@ -155,6 +197,16 @@ def comanda_view(request, punto, numero, folio):
         services.validar_acceso_folio(folio, usuario, punto=punto, numero_mesa=numero)
     except (PermissionError, ValueError) as err:
         messages.error(request, str(err))
+        return redirect('seleccion_mesas')
+
+    web_pc_id = obtener_web_pc_id(request)
+    bloqueo = services.adquirir_bloqueo_mesa(punto, numero, usuario['id'], web_pc_id)
+    if not bloqueo.get('ok'):
+        usuario_bloq = bloqueo.get('usuario_bloqueo') or 'otro usuario'
+        messages.warning(
+            request,
+            f"La Mesa {numero} está siendo utilizada por {usuario_bloq} en otro dispositivo.",
+        )
         return redirect('seleccion_mesas')
 
     datos_turno = services.obtener_turno_activo()
@@ -294,12 +346,17 @@ def api_agregar_ticket(request):
             ):
                 return JsonResponse({'status': 'error', 'message': 'Formato inválido en las opciones del menú.'}, status=400)
 
-        services.validar_acceso_folio(folio, usuario, punto=punto)
+        meta = services.validar_acceso_folio(folio, usuario, punto=punto)
+        punto_bd, mesa_bd = _extraer_punto_mesa(meta, data, fallback_punto=punto)
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.verificar_bloqueo_activo_mesa(punto_bd, mesa_bd, web_pc_id):
+            return _lock_lost_response()
 
         resultado = services.agregar_producto_consumo(
             folio=folio, punto=punto, cuenta=cuenta, usuario_id=usuario_id,
             producto_padre=producto_padre, opciones=opciones
         )
+        services.renovar_bloqueo_mesa(punto_bd, mesa_bd, web_pc_id)
         respuesta = {'status': 'ok'}
         if isinstance(resultado, dict):
             respuesta.update(resultado)
@@ -339,7 +396,11 @@ def api_agregar_opciones_menu(request):
             ):
                 return JsonResponse({'status': 'error', 'message': 'Formato inválido en las opciones del menú.'}, status=400)
 
-        services.validar_acceso_folio(folio, usuario, punto=punto)
+        meta = services.validar_acceso_folio(folio, usuario, punto=punto)
+        punto_bd, mesa_bd = _extraer_punto_mesa(meta, data, fallback_punto=punto)
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.verificar_bloqueo_activo_mesa(punto_bd, mesa_bd, web_pc_id):
+            return _lock_lost_response()
 
         resultado = services.agregar_opciones_a_menu_existente(
             folio=folio,
@@ -349,6 +410,7 @@ def api_agregar_opciones_menu(request):
             indice_padre=indice_padre,
             opciones=opciones
         )
+        services.renovar_bloqueo_mesa(punto_bd, mesa_bd, web_pc_id)
         respuesta = {'status': 'ok'}
         if isinstance(resultado, dict):
             respuesta.update(resultado)
@@ -372,8 +434,13 @@ def api_crear_cuenta(request):
         folio = data.get('folio')
         if not folio:
             return JsonResponse({'status': 'error', 'message': 'Falta el folio.'}, status=400)
-        services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        meta = services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        punto_bd, mesa_bd = _extraer_punto_mesa(meta, data)
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.verificar_bloqueo_activo_mesa(punto_bd, mesa_bd, web_pc_id):
+            return _lock_lost_response()
         nueva_cuenta = services.crear_cuenta_extra(folio)
+        services.renovar_bloqueo_mesa(punto_bd, mesa_bd, web_pc_id)
         return JsonResponse({'status': 'ok', 'nueva_cuenta': nueva_cuenta})
     except PermissionError as pe:
         return JsonResponse({'status': 'error', 'message': str(pe)}, status=403)
@@ -398,8 +465,13 @@ def api_mover_producto(request):
         if not folio or indice in (None, '') or not str(destino or '').strip():
             return JsonResponse({'status': 'error', 'message': 'Faltan datos requeridos (folio, indice, cuenta_destino).'}, status=400)
 
-        services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        meta = services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        punto_bd, mesa_bd = _extraer_punto_mesa(meta, data)
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.verificar_bloqueo_activo_mesa(punto_bd, mesa_bd, web_pc_id):
+            return _lock_lost_response()
         services.mover_producto_cuenta(folio, indice, destino)
+        services.renovar_bloqueo_mesa(punto_bd, mesa_bd, web_pc_id)
         return JsonResponse({'status': 'ok'})
     except PermissionError as pe:
         return JsonResponse({'status': 'error', 'message': str(pe)}, status=403)
@@ -434,7 +506,11 @@ def api_borrar_ticket(request):
         if not folio or (indice_menu in (None, '') and subindice in (None, '') and not tiene_clave_compuesta):
             return JsonResponse({'status': 'error', 'message': 'Faltan datos requeridos para eliminar el producto.'}, status=400)
 
-        services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        meta = services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        punto_bd, mesa_bd = _extraer_punto_mesa(meta, data)
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.verificar_bloqueo_activo_mesa(punto_bd, mesa_bd, web_pc_id):
+            return _lock_lost_response()
         services.borrar_producto_consumo(
             folio=folio,
             producto=producto,
@@ -445,6 +521,7 @@ def api_borrar_ticket(request):
             subindice=None if subindice in (None, '') else subindice,
             indice_menu=None if indice_menu in (None, '') else indice_menu,
         )
+        services.renovar_bloqueo_mesa(punto_bd, mesa_bd, web_pc_id)
         return JsonResponse({'status': 'ok'})
     except PermissionError as pe:
         return JsonResponse({'status': 'error', 'message': str(pe)}, status=403)
@@ -469,8 +546,13 @@ def api_comandar_ticket(request):
         if not folio:
             return JsonResponse({'status': 'error', 'message': 'Falta el folio.'}, status=400)
 
-        services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        meta = services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        punto_bd, mesa_bd = _extraer_punto_mesa(meta, data)
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.verificar_bloqueo_activo_mesa(punto_bd, mesa_bd, web_pc_id):
+            return _lock_lost_response()
         services.comandar_ticket(folio)
+        services.liberar_bloqueo_mesa(punto_bd, mesa_bd, web_pc_id)
         return JsonResponse({'status': 'ok'})
     except PermissionError as pe:
         return JsonResponse({'status': 'error', 'message': str(pe)}, status=403)
@@ -496,10 +578,15 @@ def api_anular_ticket(request):
             return JsonResponse({'status': 'error', 'message': 'Falta el folio.'}, status=400)
 
         usuario = request.session.get('usuario_activo', {})
-        services.validar_acceso_folio(folio, usuario)
+        meta = services.validar_acceso_folio(folio, usuario)
+        punto_bd, mesa_bd = _extraer_punto_mesa(meta, data)
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.verificar_bloqueo_activo_mesa(punto_bd, mesa_bd, web_pc_id):
+            return _lock_lost_response()
         es_autorizado = str(usuario.get('es_admin', '')).strip().upper() == 'S' or str(usuario.get('es_supervisor', '')).strip().upper() == 'S'
         
         services.anular_cuenta(folio, permitir_con_consumos=es_autorizado)
+        services.liberar_bloqueo_mesa(punto_bd, mesa_bd, web_pc_id)
         return JsonResponse({'status': 'ok'})
     except PermissionError as pe:
         return JsonResponse({'status': 'error', 'message': str(pe)}, status=403)
@@ -525,8 +612,13 @@ def api_actualizar_cubiertos(request):
         if not folio or cubiertos is None:
             return JsonResponse({'status': 'error', 'message': 'Faltan datos requeridos (folio, cubiertos).'}, status=400)
         
-        services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        meta = services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        punto_bd, mesa_bd = _extraer_punto_mesa(meta, data)
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.verificar_bloqueo_activo_mesa(punto_bd, mesa_bd, web_pc_id):
+            return _lock_lost_response()
         services.actualizar_cubiertos_cuenta(folio, cubiertos)
+        services.renovar_bloqueo_mesa(punto_bd, mesa_bd, web_pc_id)
         return JsonResponse({'status': 'ok'})
     except PermissionError as pe:
         return JsonResponse({'status': 'error', 'message': str(pe)}, status=403)
@@ -542,9 +634,16 @@ def api_verificar_mesa_vacia(request, punto, numero):
     if request.method != 'GET':
         return _method_not_allowed('GET')
 
-    estado = services.verificar_estado_ocupacion(punto, numero)
+    web_pc_id = obtener_web_pc_id(request)
+    estado = services.verificar_estado_ocupacion(punto, numero, pc_id=web_pc_id)
     if not estado:
         return JsonResponse({'error': 'Mesa no activa'}, status=404)
+
+    if estado.get('bloqueada'):
+        return JsonResponse({
+            'bloqueada': True,
+            'usuario_bloqueo': estado.get('usuario_bloqueo') or 'otro usuario',
+        })
 
     try:
         services.validar_acceso_folio(estado['folio'], request.session['usuario_activo'], punto=punto, numero_mesa=numero)
@@ -555,6 +654,7 @@ def api_verificar_mesa_vacia(request, punto, numero):
     url_comanda = reverse('comanda', args=[punto, numero, estado['folio']])
     
     return JsonResponse({
+        'bloqueada': False,
         'vacia': estado['vacia'],
         'url_comanda': url_comanda,
         'folio': estado['folio']
@@ -572,8 +672,13 @@ def api_anular_mesa(request):
         if not folio:
             return JsonResponse({'status': 'error', 'message': 'Falta el folio.'}, status=400)
 
-        services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        meta = services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        punto_bd, mesa_bd = _extraer_punto_mesa(meta, data)
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.verificar_bloqueo_activo_mesa(punto_bd, mesa_bd, web_pc_id, requerir_propio=False):
+            return _lock_lost_response('La mesa está siendo utilizada en otro dispositivo.')
         services.anular_cuenta(folio, permitir_con_consumos=False)
+        services.liberar_bloqueo_mesa(punto_bd, mesa_bd, web_pc_id)
         return JsonResponse({'status': 'ok'})
     except PermissionError as pe:
         return JsonResponse({'status': 'error', 'message': str(pe)}, status=403)
@@ -582,6 +687,61 @@ def api_anular_mesa(request):
     except Exception:
         logger.exception("Error en api_anular_mesa")
         return JsonResponse({'status': 'error', 'message': 'No se pudo anular la mesa.'}, status=500)
+
+
+@custom_login_required
+def api_heartbeat_mesa(request):
+    """Renueva el heartbeat en caché del bloqueo `WEB_*` de una mesa."""
+    data, error_resp = _parse_json_post(request)
+    if error_resp:
+        return error_resp
+
+    punto = str(data.get('punto') or '').strip()
+    mesa = str(data.get('mesa') or '').strip()
+    if not punto or not mesa:
+        return JsonResponse({'status': 'error', 'message': 'Faltan datos requeridos (punto, mesa).'}, status=400)
+
+    try:
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.renovar_bloqueo_mesa(punto, mesa, web_pc_id):
+            return _lock_lost_response()
+        return JsonResponse({'status': 'ok'})
+    except Exception:
+        logger.exception("Error en api_heartbeat_mesa")
+        return JsonResponse({'status': 'error', 'message': 'No se pudo renovar el bloqueo de la mesa.'}, status=500)
+
+
+@custom_login_required
+def api_cerrar_mesa(request):
+    """Comanda consumos pendientes (si existen) y libera el bloqueo en `ControlMesas`."""
+    data, error_resp = _parse_json_post(request)
+    if error_resp:
+        return error_resp
+
+    try:
+        folio = data.get('folio')
+        if not folio:
+            return JsonResponse({'status': 'error', 'message': 'Falta el folio.'}, status=400)
+
+        usuario = request.session['usuario_activo']
+        meta = services.validar_acceso_folio(folio, usuario)
+        punto_bd, mesa_bd = _extraer_punto_mesa(meta, data)
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.verificar_bloqueo_activo_mesa(punto_bd, mesa_bd, web_pc_id):
+            return _lock_lost_response()
+
+        if data.get('comandar', True):
+            services.comandar_ticket(folio)
+
+        services.liberar_bloqueo_mesa(punto_bd, mesa_bd, web_pc_id)
+        return JsonResponse({'status': 'ok'})
+    except PermissionError as pe:
+        return JsonResponse({'status': 'error', 'message': str(pe)}, status=403)
+    except (ValueError, TypeError) as ve:
+        return JsonResponse({'status': 'error', 'message': str(ve)}, status=400)
+    except Exception:
+        logger.exception("Error en api_cerrar_mesa")
+        return JsonResponse({'status': 'error', 'message': 'No se pudo cerrar la mesa.'}, status=500)
 
 @custom_login_required
 def api_get_variedades(request, clase, grupo, producto):
@@ -615,7 +775,11 @@ def api_actualizar_nota(request):
         if not folio or (subindice in (None, '') and not tiene_clave_compuesta):
             return JsonResponse({'status': 'error', 'message': 'Faltan datos requeridos para actualizar la nota.'}, status=400)
         
-        services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        meta = services.validar_acceso_folio(folio, request.session['usuario_activo'])
+        punto_bd, mesa_bd = _extraer_punto_mesa(meta, data)
+        web_pc_id = obtener_web_pc_id(request)
+        if not services.verificar_bloqueo_activo_mesa(punto_bd, mesa_bd, web_pc_id):
+            return _lock_lost_response()
         services.actualizar_nota_consumo(
             folio=folio,
             producto=producto,
@@ -626,6 +790,7 @@ def api_actualizar_nota(request):
             nota_nueva=nota_nueva,
             subindice=None if subindice in (None, '') else subindice,
         )
+        services.renovar_bloqueo_mesa(punto_bd, mesa_bd, web_pc_id)
         return JsonResponse({'status': 'ok'})
     except PermissionError as pe:
         return JsonResponse({'status': 'error', 'message': str(pe)}, status=403)

@@ -6,6 +6,7 @@ from django.core.cache import cache
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from POS import services # Importamos las consultas SQL desde tu app
+from .decorators import generar_web_pc_id
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,7 @@ def login_global_view(request):
             # Mejora de seguridad: Rotamos la clave de sesión para prevenir "session fixation".
             # Esto genera un nuevo ID de sesión, invalidando el anterior.
             request.session.cycle_key()
+            request.session['web_pc_id'] = generar_web_pc_id()
             
             # Guardamos el nombre del local en la sesión para no consultarlo en cada vista.
             request.session['nombre_local'] = nombre_local
@@ -75,6 +77,13 @@ def logout_global(request):
     """
     Destruye la sesión actual del usuario y lo devuelve al login.
     """
+    web_pc_id = request.session.get('web_pc_id')
+    if isinstance(web_pc_id, str) and web_pc_id.strip().startswith('WEB_'):
+        try:
+            services.liberar_bloqueos_sesion(web_pc_id.strip())
+        except Exception:
+            logger.exception('Error al liberar bloqueos de ControlMesas durante logout')
+
     # flush() elimina todos los datos de la sesión y la cookie del navegador
     request.session.flush() 
     
