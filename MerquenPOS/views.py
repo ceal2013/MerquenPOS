@@ -47,7 +47,7 @@ def login_global_view(request):
             # Mejora de seguridad: Rotamos la clave de sesión para prevenir "session fixation".
             # Esto genera un nuevo ID de sesión, invalidando el anterior.
             request.session.cycle_key()
-            request.session['web_pc_id'] = generar_web_pc_id()
+            request.session['web_pc_id'] = generar_web_pc_id(request)
             
             # Guardamos el nombre del local en la sesión para no consultarlo en cada vista.
             request.session['nombre_local'] = nombre_local

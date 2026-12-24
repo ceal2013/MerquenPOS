@@ -1,12 +1,53 @@
+import ipaddress
 import secrets
 from functools import wraps
 from django.shortcuts import redirect
 from django.contrib import messages
 
 
-def generar_web_pc_id():
-    """Genera un identificador único de estación web con prefijo WEB_ (16 <= 20 chars)."""
-    return f"WEB_{secrets.token_hex(6).upper()}"
+def _detectar_so_web(request):
+    """Detecta código de 3 letras del SO a partir del User-Agent."""
+    if request is None or not hasattr(request, 'META'):
+        return 'DEV'
+    ua = str(request.META.get('HTTP_USER_AGENT') or '').lower()
+    if 'android' in ua:
+        return 'AND'
+    if any(tok in ua for tok in ('iphone', 'ipad', 'ipod')):
+        return 'IOS'
+    if 'windows' in ua:
+        return 'WIN'
+    if 'macintosh' in ua or 'mac os' in ua:
+        return 'MAC'
+    if 'linux' in ua:
+        return 'LNX'
+    return 'DEV'
+
+
+def _detectar_ip_corta(request):
+    """Obtiene el último octeto IPv4 del cliente, 'V6' para IPv6 o '0' si no es válida."""
+    if request is None or not hasattr(request, 'META'):
+        return '0'
+    xff = request.META.get('HTTP_X_FORWARDED_FOR')
+    ip_raw = xff.split(',')[0].strip() if xff else str(request.META.get('REMOTE_ADDR') or '').strip()
+    if not ip_raw:
+        return '0'
+    try:
+        ip_obj = ipaddress.ip_address(ip_raw)
+    except ValueError:
+        return '0'
+    if isinstance(ip_obj, ipaddress.IPv4Address):
+        return str(ip_obj).split('.')[-1]
+    if ip_obj.ipv4_mapped:
+        return str(ip_obj.ipv4_mapped).split('.')[-1]
+    return 'V6'
+
+
+def generar_web_pc_id(request=None):
+    """Genera un identificador único `WEB_<SO>_<IP>_<HEX4>` (<= 20 chars, [A-Z0-9_])."""
+    so = _detectar_so_web(request)
+    ip_tag = _detectar_ip_corta(request)
+    sufijo = secrets.token_hex(2).upper()
+    return f"WEB_{so}_{ip_tag}_{sufijo}"[:20]
 
 
 def obtener_web_pc_id(request):
@@ -18,7 +59,7 @@ def obtener_web_pc_id(request):
             if limpio != actual:
                 request.session['web_pc_id'] = limpio
             return limpio
-    nuevo = generar_web_pc_id()
+    nuevo = generar_web_pc_id(request)
     request.session['web_pc_id'] = nuevo
     return nuevo
 

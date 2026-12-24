@@ -3,9 +3,10 @@ from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
 from django.core.cache import cache
-from django.test import SimpleTestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, override_settings
 from django.urls import reverse
 
+from MerquenPOS.decorators import generar_web_pc_id
 from POS import services
 
 
@@ -368,3 +369,57 @@ class ControlMesasViewsTests(SimpleTestCase):
             )
             self.assertEqual(resp.status_code, 409, msg=f"{name} debería responder 409 al perder el bloqueo")
             self.assertEqual(resp.json()['status'], 'lock_lost')
+
+
+class WebPcIdGenerationTests(SimpleTestCase):
+    def setUp(self):
+        self.factory = RequestFactory()
+
+    def test_formato_so_ipv4_ipv6_sin_request_y_unicidad(self):
+        casos = [
+            (
+                'Mozilla/5.0 (Linux; Android 13; SM-T500) AppleWebKit/537.36',
+                '192.168.1.45',
+                r'^WEB_AND_45_[0-9A-F]{4}$',
+            ),
+            (
+                'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+                '10.0.0.88',
+                r'^WEB_IOS_88_[0-9A-F]{4}$',
+            ),
+            (
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0',
+                '192.168.10.12',
+                r'^WEB_WIN_12_[0-9A-F]{4}$',
+            ),
+            (
+                'CustomPOSClient/1.0',
+                '192.168.1.255',
+                r'^WEB_DEV_255_[0-9A-F]{4}$',
+            ),
+            (
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+                '::1',
+                r'^WEB_WIN_V6_[0-9A-F]{4}$',
+            ),
+        ]
+        for ua, ip, patron in casos:
+            req = self.factory.get('/', HTTP_USER_AGENT=ua, REMOTE_ADDR=ip)
+            pc_id = generar_web_pc_id(req)
+            self.assertTrue(pc_id.startswith('WEB_'))
+            self.assertLessEqual(len(pc_id), 20)
+            self.assertRegex(pc_id, patron)
+
+        # Sin request -> fallback DEV + 0
+        pc_sin_req = generar_web_pc_id()
+        self.assertLessEqual(len(pc_sin_req), 20)
+        self.assertRegex(pc_sin_req, r'^WEB_DEV_0_[0-9A-F]{4}$')
+
+        # Dos llamadas desde el mismo equipo/IP generan sufijos distintos
+        req_mismo = self.factory.get(
+            '/',
+            HTTP_USER_AGENT='Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+            REMOTE_ADDR='192.168.1.12',
+        )
+        ids = {generar_web_pc_id(req_mismo) for _ in range(10)}
+        self.assertGreater(len(ids), 1)
