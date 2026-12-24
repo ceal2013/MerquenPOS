@@ -1,6 +1,13 @@
+import logging
+
+from django.http import JsonResponse
 from django.shortcuts import render, redirect
 from django.core.cache import cache
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
 from POS import services # Importamos las consultas SQL desde tu app
+
+logger = logging.getLogger(__name__)
 
 MAX_LOGIN_ATTEMPTS = 5
 LOGIN_LOCKOUT_SECONDS = 60
@@ -73,3 +80,15 @@ def logout_global(request):
     
     # Redirigimos a la pantalla de inicio de sesión
     return redirect('login')
+
+
+@never_cache
+@require_http_methods(['GET', 'HEAD'])
+def health_view(request):
+    """Diagnóstico liviano sin login: verifica la conexión a SQL Server sin exponer detalles."""
+    try:
+        services.verificar_conexion_db()
+    except Exception:
+        logger.exception('Healthcheck: la base de datos no responde')
+        return JsonResponse({'status': 'error', 'database': 'unavailable'}, status=503)
+    return JsonResponse({'status': 'ok', 'database': 'ok'})
