@@ -45,7 +45,7 @@
             <div class="alert alert-danger">{{ error }}</div>
         {% else %}
             
-            <ul class="nav nav-tabs justify-content-center" id="puntosVentaTab" role="tablist">
+            <ul class="nav nav-tabs" id="puntosVentaTab" role="tablist">
                 {% for punto in puntos_con_mesas %}
                     <li class="nav-item" role="presentation">
                         <button class="nav-link {% if forloop.first %}active{% endif %}" 
@@ -196,7 +196,7 @@
                     </div>
                     <h4 class="fw-bold text-dark mb-3" id="modalRetomarMesaLabel">Retomar mesa</h4>
                     <p class="text-secondary mb-4" id="lbl-mesa-retomar-texto">
-                        Tienes la Mesa <strong id="lbl-mesa-retomar"></strong> abierta en otra sesión o dispositivo. ¿Deseas retomarla aquí? La sesión anterior se cerrará automáticamente.
+                        Tienes la Mesa <strong id="lbl-mesa-retomar"></strong> abierta en otra sesión o dispositivo. ¿Deseas retomarla aquí? La sesión anterior perderá el control de esta mesa.
                     </p>
                     <div class="d-grid gap-3">
                         <button type="button" id="btn-confirmar-retomar-mesa" class="btn btn-primary btn-lg fw-bold btn-modal-tactil">
