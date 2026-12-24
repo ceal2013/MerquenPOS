@@ -18,7 +18,7 @@
         return cookieValue;
     }
 
-    function mostrarToast(mensaje, tipo = 'danger', containerId = null) {
+    function mostrarToast(mensaje, tipo = 'danger', containerId = null, delay = 3500) {
         const container = containerId
             ? document.getElementById(containerId)
             : (document.getElementById('toast-container-comanda') || document.getElementById('toast-container-mesas'));
@@ -55,7 +55,7 @@
         toastEl.appendChild(wrapper);
         container.appendChild(toastEl);
 
-        const toast = new bootstrap.Toast(toastEl, { delay: 3500 });
+        const toast = new bootstrap.Toast(toastEl, { delay: delay });
         toastEl.addEventListener('hidden.bs.toast', () => toastEl.remove());
         toast.show();
     }

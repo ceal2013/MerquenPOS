@@ -444,49 +444,206 @@
         });
     }
 
-    // --- CIERRE ---
-    function accionarCierre() {
-        if (state.comandandoEnCurso) return;
-        const itemsNuevos = state.comanda.filter(i => i.estado === 'nuevo');
-        if (itemsNuevos.length === 0) {
+    // --- INACTIVIDAD (4:30 + 30 s) Y CIERRE ---
+    const INACTIVITY_WARNING_MS = 270000;
+    const INACTIVITY_LIMIT_MS = 300000;
+    const HEARTBEAT_INTERVAL_MS = 60000;
+
+    function detenerMonitorInactividad() {
+        if (state.inactivityIntervalId) {
+            clearInterval(state.inactivityIntervalId);
+            state.inactivityIntervalId = null;
+        }
+    }
+
+    function redirigirMesas(motivo) {
+        detenerMonitorInactividad();
+        if (!motivo) {
             window.location.href = config.urlSeleccionMesas;
             return;
         }
+        const params = new URLSearchParams({ motivo: motivo });
+        if (config.mesa) params.set('mesa', config.mesa);
+        window.location.href = `${config.urlSeleccionMesas}?${params.toString()}`;
+    }
 
-        const btnConfirmar = document.getElementById('btn-confirmar-comanda');
-        const btnRegresar = document.getElementById('btn-regresar-comanda');
-        const contenidoOriginal = Array.from(btnConfirmar.childNodes).map(n => n.cloneNode(true));
+    function notificarBloqueoPerdido(mensaje) {
+        if (state.bloqueoPerdido) return;
+        state.bloqueoPerdido = true;
+        detenerMonitorInactividad();
+        if (modals.inactividad && state.modalInactividadVisible) {
+            modals.inactividad.hide();
+            state.modalInactividadVisible = false;
+        }
+        mostrarToast(mensaje || 'Se perdió el bloqueo exclusivo de la mesa.', 'warning', 4500);
+        setTimeout(() => redirigirMesas('bloqueo_perdido'), 900);
+    }
 
-        state.comandandoEnCurso = true;
-        btnConfirmar.disabled = true;
-        btnRegresar.disabled = true;
+    function registrarActividadUsuario() {
+        if (state.modalInactividadVisible || state.cierreInactividadEnCurso || state.bloqueoPerdido) {
+            return;
+        }
+        state.lastActivityAt = Date.now();
+    }
 
-        const spinner = document.createElement('span');
-        spinner.className = 'spinner-border spinner-border-sm me-2';
-        spinner.setAttribute('role', 'status');
-        spinner.setAttribute('aria-hidden', 'true');
-        btnConfirmar.replaceChildren(spinner, document.createTextNode('Enviando...'));
+    function enviarHeartbeat(forzar = false) {
+        if (state.heartbeatEnCurso || state.bloqueoPerdido || state.cierreInactividadEnCurso) {
+            return;
+        }
+        const ahora = Date.now();
+        if (!forzar) {
+            if (ahora - state.lastHeartbeatSentAt < HEARTBEAT_INTERVAL_MS) return;
+            if (state.lastActivityAt <= state.lastActivitySyncedAt) return;
+        }
 
-        fetch('/pos/api/ticket/comandar/', {
+        const marcaActividad = state.lastActivityAt;
+        state.heartbeatEnCurso = true;
+        state.lastHeartbeatSentAt = ahora;
+
+        fetch(config.urlHeartbeat, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': config.csrftoken },
-            body: JSON.stringify({ folio: config.folio })
+            body: JSON.stringify({ punto: config.punto, mesa: config.mesa })
         })
-        .then(res => parseJsonResponse(res, true))
-        .then(() => {
-            window.location.href = config.urlSeleccionMesas;
+        .then(async res => {
+            if (res.status === 409) {
+                const data = await res.json().catch(() => ({}));
+                notificarBloqueoPerdido(data.message || data.error || 'Se perdió el bloqueo exclusivo de la mesa.');
+                return;
+            }
+            if (res.ok) {
+                state.lastActivitySyncedAt = Math.max(state.lastActivitySyncedAt, marcaActividad);
+            }
+        })
+        .catch(() => {
+            // Reintentará en el siguiente ciclo mientras exista conexión.
+        })
+        .finally(() => {
+            state.heartbeatEnCurso = false;
+        });
+    }
+
+    function actualizarContadorInactividad(segundos) {
+        const contadorEl = document.getElementById('cuenta-regresiva-inactividad');
+        if (contadorEl) {
+            contadorEl.textContent = `${segundos} s`;
+        }
+    }
+
+    function evaluarInactividad() {
+        if (state.bloqueoPerdido || state.cierreInactividadEnCurso || state.comandandoEnCurso) {
+            return;
+        }
+        const elapsedMs = Date.now() - state.lastActivityAt;
+
+        if (elapsedMs < INACTIVITY_WARNING_MS) {
+            if (state.modalInactividadVisible && modals.inactividad) {
+                state.modalInactividadVisible = false;
+                modals.inactividad.hide();
+            }
+            enviarHeartbeat(false);
+            return;
+        }
+
+        if (elapsedMs < INACTIVITY_LIMIT_MS) {
+            const restantes = Math.max(1, Math.ceil((INACTIVITY_LIMIT_MS - elapsedMs) / 1000));
+            actualizarContadorInactividad(restantes);
+            if (!state.modalInactividadVisible && modals.inactividad) {
+                state.modalInactividadVisible = true;
+                modals.inactividad.show();
+            }
+            return;
+        }
+
+        actualizarContadorInactividad(0);
+        cerrarMesaYSalir({ porInactividad: true });
+    }
+
+    function renovarPorModalInactividad() {
+        if (state.cierreInactividadEnCurso || state.bloqueoPerdido) return;
+        state.lastActivityAt = Date.now();
+        state.modalInactividadVisible = false;
+        if (modals.inactividad) {
+            modals.inactividad.hide();
+        }
+        enviarHeartbeat(true);
+    }
+
+    function cerrarMesaYSalir(opciones = {}) {
+        const porInactividad = Boolean(opciones.porInactividad);
+        if (state.comandandoEnCurso || state.cierreInactividadEnCurso) return;
+
+        const itemsNuevos = state.comanda.filter(i => i.estado === 'nuevo');
+        const btnConfirmar = document.getElementById('btn-confirmar-comanda');
+        const btnRegresar = document.getElementById('btn-regresar-comanda');
+        const btnSeguirInact = document.getElementById('btn-seguir-atendiendo-inactividad');
+        const btnSalirInact = document.getElementById('btn-salir-inactividad');
+        const contenidoOriginal = btnConfirmar
+            ? Array.from(btnConfirmar.childNodes).map(n => n.cloneNode(true))
+            : [];
+
+        state.comandandoEnCurso = true;
+        if (porInactividad) state.cierreInactividadEnCurso = true;
+        if (btnConfirmar) btnConfirmar.disabled = true;
+        if (btnRegresar) btnRegresar.disabled = true;
+        if (btnSeguirInact) btnSeguirInact.disabled = true;
+        if (btnSalirInact) btnSalirInact.disabled = true;
+
+        if (btnConfirmar) {
+            const spinner = document.createElement('span');
+            spinner.className = 'spinner-border spinner-border-sm me-2';
+            spinner.setAttribute('role', 'status');
+            spinner.setAttribute('aria-hidden', 'true');
+            const texto = itemsNuevos.length > 0 ? 'Enviando...' : 'Saliendo...';
+            btnConfirmar.replaceChildren(spinner, document.createTextNode(texto));
+        }
+
+        fetch(config.urlCerrarMesa, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': config.csrftoken },
+            body: JSON.stringify({
+                folio: config.folio,
+                punto: config.punto,
+                mesa: config.mesa,
+                comandar: true
+            })
+        })
+        .then(async res => {
+            const data = await res.json().catch(() => ({}));
+            if (res.status === 409) {
+                if (porInactividad) {
+                    redirigirMesas('inactividad');
+                    return;
+                }
+                notificarBloqueoPerdido(data.message || data.error || 'Se perdió el bloqueo exclusivo de la mesa.');
+                return;
+            }
+            if (!res.ok || data.status !== 'ok') {
+                throw new Error(data.message || data.error || 'No se pudo cerrar la mesa.');
+            }
+            redirigirMesas(porInactividad ? 'inactividad' : null);
         })
         .catch(err => {
             state.comandandoEnCurso = false;
-            btnConfirmar.disabled = false;
-            btnRegresar.disabled = false;
-            btnConfirmar.replaceChildren(...contenidoOriginal);
+            state.cierreInactividadEnCurso = false;
+            if (btnConfirmar) {
+                btnConfirmar.disabled = false;
+                btnConfirmar.replaceChildren(...contenidoOriginal);
+            }
+            if (btnRegresar) btnRegresar.disabled = false;
+            if (btnSeguirInact) btnSeguirInact.disabled = false;
+            if (btnSalirInact) btnSalirInact.disabled = false;
             mostrarToast(err.message || 'No se pudo enviar la comanda. Intente nuevamente.');
         });
     }
 
+    function accionarCierre() {
+        cerrarMesaYSalir({ porInactividad: false });
+    }
+
     ctx.renderizarTicket = renderizarTicket;
     ctx.dibujarTabsCuentas = dibujarTabsCuentas;
+    ctx.notificarBloqueoPerdido = notificarBloqueoPerdido;
 
     // Exponer acciones de botones estáticos del HTML
     window.abrirModalCubiertos = abrirModalCubiertos;
@@ -506,6 +663,29 @@
         if (modalMultEl) {
             modals.multiplicador = new bootstrap.Modal(modalMultEl);
         }
+        const modalInactEl = document.getElementById('modalInactividad');
+        if (modalInactEl) {
+            modals.inactividad = new bootstrap.Modal(modalInactEl, { backdrop: 'static', keyboard: false });
+        }
+
+        const btnSeguirInact = document.getElementById('btn-seguir-atendiendo-inactividad');
+        if (btnSeguirInact) {
+            btnSeguirInact.addEventListener('click', renovarPorModalInactividad);
+        }
+        const btnSalirInact = document.getElementById('btn-salir-inactividad');
+        if (btnSalirInact) {
+            btnSalirInact.addEventListener('click', () => cerrarMesaYSalir({ porInactividad: false }));
+        }
+
+        ['pointerdown', 'keydown', 'input', 'click'].forEach(evtName => {
+            document.addEventListener(evtName, registrarActividadUsuario, { passive: true, capture: true });
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                evaluarInactividad();
+            }
+        });
+        state.inactivityIntervalId = setInterval(evaluarInactividad, 1000);
 
         document.getElementById('btn-confirmar-menu-armable').addEventListener('click', ctx.confirmarMenuArmable);
 
