@@ -1,4 +1,6 @@
+from django.templatetags.static import static
 from django.urls import path, include
+from django.views.generic.base import RedirectView
 from MerquenPOS import views as global_views
 
 urlpatterns = [
@@ -13,6 +15,9 @@ urlpatterns = [
     
     # Diagnóstico liviano para monitoreo (sin login)
     path('health/', global_views.health_view, name='health'),
+
+    # Redirección de favicon raíz al ícono estático local
+    path('favicon.ico', RedirectView.as_view(url=static('merquenpos.ico'), permanent=True), name='favicon'),
     
     # Inclusión de las rutas específicas del módulo de mesas y pedidos
     path('pos/', include('POS.urls')),
