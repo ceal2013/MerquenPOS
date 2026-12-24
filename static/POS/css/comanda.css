@@ -165,4 +165,20 @@ body {
     justify-content: center;
     font-size: 1.05rem;
 }
+.cuenta-regresiva-inactividad {
+    font-size: 2.6rem;
+    font-weight: 800;
+    color: var(--color-primario);
+    background-color: #fef2f2;
+    border: 2px solid #fca5a5;
+    border-radius: 14px;
+    padding: 8px 16px;
+    font-variant-numeric: tabular-nums;
+}
+.btn-inactividad-accion {
+    min-height: 52px;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
 .toast-container .toast { pointer-events: auto; }

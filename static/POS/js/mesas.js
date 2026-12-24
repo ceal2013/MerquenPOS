@@ -21,8 +21,8 @@
         return document.getElementById('displayCubiertos');
     }
 
-    function mostrarToast(mensaje, tipo = 'danger') {
-        return window.MerquenPOS.mostrarToast(mensaje, tipo, 'toast-container-mesas');
+    function mostrarToast(mensaje, tipo = 'danger', delay = 3500) {
+        return window.MerquenPOS.mostrarToast(mensaje, tipo, 'toast-container-mesas', delay);
     }
 
     function hayModalAbierto() {
@@ -204,6 +204,11 @@
                     return data;
                 })
                 .then(data => {
+                    if (data.bloqueada === true) {
+                        mostrarToast(`MESA OCUPADA: siendo utilizada por ${data.usuario_bloqueo || 'otro usuario'}.`, 'warning', 5000);
+                        refreshActiveTabData(punto);
+                        return;
+                    }
                     if (data.vacia) {
                         document.getElementById('lbl-mesa-anular').textContent = numero;
                         document.getElementById('hdn-folio-anular').value = data.folio;
@@ -243,6 +248,13 @@
         })
         .then(async response => {
             const data = await response.json().catch(() => ({}));
+            if (response.status === 409) {
+                if (modalAnularObj) modalAnularObj.hide();
+                mostrarToast(data.message || data.error || 'La mesa está siendo utilizada en otro dispositivo.', 'warning', 5000);
+                const activeTab = document.querySelector('#puntosVentaTab .nav-link.active');
+                if (activeTab) refreshActiveTabData(activeTab.dataset.puntoCodigo);
+                return;
+            }
             if (!response.ok || data.status !== 'ok') {
                 throw new Error(data.message || 'No se pudo anular la mesa.');
             }
@@ -299,6 +311,39 @@
     window.confirmarAnulacion = confirmarAnulacion;
 
     document.addEventListener('DOMContentLoaded', function () {
+        const serverMessages = document.querySelectorAll('#server-messages > div');
+        if (serverMessages.length > 0) {
+            const mapTipo = { error: 'danger', warning: 'warning', success: 'success', info: 'info' };
+            serverMessages.forEach(el => {
+                const texto = (el.textContent || '').trim();
+                if (!texto) return;
+                const tipo = mapTipo[el.dataset.level] || 'warning';
+                mostrarToast(texto, tipo, 5000);
+            });
+        }
+
+        const paramsUrl = new URLSearchParams(window.location.search);
+        const motivo = paramsUrl.get('motivo');
+        if (motivo) {
+            const mesaParam = (paramsUrl.get('mesa') || '').trim();
+            if (motivo === 'inactividad') {
+                const msg = mesaParam
+                    ? `La Mesa ${mesaParam} se cerró y comandó automáticamente por inactividad (5 min).`
+                    : 'La mesa se cerró y comandó automáticamente por inactividad (5 min).';
+                mostrarToast(msg, 'warning', 5500);
+            } else if (motivo === 'bloqueo_perdido') {
+                const msg = mesaParam
+                    ? `Se perdió el bloqueo exclusivo de la Mesa ${mesaParam}.`
+                    : 'Se perdió el bloqueo exclusivo de la mesa.';
+                mostrarToast(msg, 'warning', 5500);
+            }
+            paramsUrl.delete('motivo');
+            paramsUrl.delete('mesa');
+            const restoQuery = paramsUrl.toString();
+            const nuevaUrl = window.location.pathname + (restoQuery ? `?${restoQuery}` : '') + window.location.hash;
+            window.history.replaceState({}, document.title, nuevaUrl);
+        }
+
         const modalCubiertosEl = document.getElementById('modalCubiertos');
         const modalAnularEl = document.getElementById('modalAnularMesa');
 

@@ -135,6 +135,12 @@ try:
 except ValueError:
     CATALOG_CACHE_TTL = 120
 
+# TTL en segundos para vigencia del heartbeat de bloqueos web en ControlMesas
+try:
+    MESA_LOCK_TTL = max(1, int(os.environ.get('MESA_LOCK_TTL', '330')))
+except ValueError:
+    MESA_LOCK_TTL = 330
+
 
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators

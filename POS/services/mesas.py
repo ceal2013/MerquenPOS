@@ -1,8 +1,294 @@
 """Servicios de puntos de venta, plano de mesas, cuentas y validación de folios."""
 
+from django.conf import settings
+from django.core.cache import cache
 from django.db import connection, transaction
 
 from .auth import obtener_garzon_usuario, obtener_turno_activo
+from .impresion import comandar_ticket
+
+
+def _get_mesa_lock_ttl():
+    """Retorna el TTL en segundos para el heartbeat de bloqueos web en caché."""
+    try:
+        return max(1, int(getattr(settings, 'MESA_LOCK_TTL', 330)))
+    except (ValueError, TypeError):
+        return 330
+
+
+def _mesa_lock_cache_key(punto, numero_mesa):
+    """Construye la clave de caché del heartbeat para una mesa."""
+    return f"mesa_lock_hb:{str(punto or '').strip()}:{str(numero_mesa or '').strip()}"
+
+
+def _parse_control_status(valor):
+    """Normaliza `ControlMesas.Status` (int/str/None) a 0 (libre) o 1 (en uso)."""
+    if valor is None:
+        return 0
+    texto = str(valor).strip()
+    if not texto:
+        return 0
+    try:
+        return 1 if int(texto) != 0 else 0
+    except (ValueError, TypeError):
+        return 1 if texto == '1' else 0
+
+
+def liberar_bloqueos_web_expirados(punto=None, numero_mesa=None):
+    """Libera bloqueos `WEB_*` vencidos en caché, comandando pendientes si existen.
+
+    Nunca modifica ni libera registros cuyo `Pc` no comience con `WEB_` (VB6).
+    Nunca ejecuta `DELETE` sobre `ControlMesas`.
+    """
+    condiciones = ["Status = 1", "LTRIM(RTRIM(Pc)) LIKE %s"]
+    params = ['WEB[_]%']
+    if punto is not None:
+        condiciones.append("PVenta = %s")
+        params.append(str(punto).strip())
+    if numero_mesa is not None:
+        condiciones.append("NumMesa = %s")
+        params.append(str(numero_mesa).strip())
+
+    sql_buscar = f"""
+        SELECT PVenta, NumMesa, Pc
+        FROM ControlMesas
+        WHERE {' AND '.join(condiciones)}
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(sql_buscar, params)
+        filas = cursor.fetchall()
+
+    expiradas = []
+    for fila in filas:
+        p_bd = str(fila[0] or '').strip()
+        m_bd = str(fila[1] or '').strip()
+        pc_bd = str(fila[2] or '').strip()
+        if not p_bd or not m_bd or not pc_bd.startswith('WEB_'):
+            continue
+        if cache.get(_mesa_lock_cache_key(p_bd, m_bd)) != pc_bd:
+            expiradas.append((p_bd, m_bd, pc_bd))
+
+    liberadas = 0
+    for p_bd, m_bd, pc_bd in expiradas:
+        key = _mesa_lock_cache_key(p_bd, m_bd)
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT TOP 1 Pc
+                    FROM ControlMesas WITH (UPDLOCK, HOLDLOCK)
+                    WHERE PVenta = %s AND NumMesa = %s AND Pc = %s AND Status = 1
+                """, [p_bd, m_bd, pc_bd])
+                if not cursor.fetchone():
+                    continue
+
+                if cache.get(key) == pc_bd:
+                    continue
+
+                cursor.execute("""
+                    SELECT TOP 1 Folio
+                    FROM CtasMesas
+                    WHERE Punto = %s
+                      AND Mesa = %s
+                      AND Status = '0'
+                      AND (sw IS NULL OR sw = '' OR sw = '0')
+                """, [p_bd, m_bd])
+                fila_folio = cursor.fetchone()
+                if fila_folio and fila_folio[0]:
+                    folio_activo = str(fila_folio[0]).strip()
+                    cursor.execute("""
+                        SELECT COUNT(*)
+                        FROM Consumos
+                        WHERE Folio = %s
+                          AND Status = '0'
+                          AND (sw IS NULL OR sw = '' OR sw = '0')
+                          AND (Flag = '0' OR Flag IS NULL OR Flag = '')
+                    """, [folio_activo])
+                    fila_cnt = cursor.fetchone()
+                    if fila_cnt and fila_cnt[0] > 0:
+                        comandar_ticket(folio_activo)
+
+                cursor.execute("""
+                    UPDATE ControlMesas
+                    SET Status = 0
+                    WHERE PVenta = %s AND NumMesa = %s AND Pc = %s AND Status = 1
+                """, [p_bd, m_bd, pc_bd])
+                if cache.get(key) in (None, pc_bd):
+                    cache.delete(key)
+                liberadas += 1
+
+    return liberadas
+
+
+@transaction.atomic
+def adquirir_bloqueo_mesa(punto, numero_mesa, usuario_id, pc_id):
+    """Adquiere o renueva el bloqueo exclusivo de una mesa en `ControlMesas`.
+
+    Permite acceso si la mesa está libre (`Status = 0`/`NULL`) o si ya pertenece
+    al mismo `pc_id`. Nunca sobreescribe bloqueos de VB6 ni de otra sesión web.
+    """
+    p_clean = str(punto or '').strip()[:5]
+    m_clean = str(numero_mesa or '').strip()[:4]
+    u_clean = str(usuario_id or '').strip()[:5]
+    pc_clean = str(pc_id or '').strip()[:20]
+
+    if not p_clean or not m_clean or not pc_clean:
+        raise ValueError("Punto, mesa e identificador de estación son obligatorios.")
+
+    liberar_bloqueos_web_expirados(punto=p_clean, numero_mesa=m_clean)
+
+    key = _mesa_lock_cache_key(p_clean, m_clean)
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT TOP 1 cm.Status, cm.Pc, cm.Usuario, u.Nombre
+            FROM ControlMesas cm WITH (UPDLOCK, HOLDLOCK)
+            LEFT JOIN Usuarios u ON cm.Usuario = u.Id
+            WHERE cm.PVenta = %s AND cm.NumMesa = %s
+        """, [p_clean, m_clean])
+        fila = cursor.fetchone()
+
+        if not fila:
+            cursor.execute("""
+                INSERT INTO ControlMesas (PVenta, NumMesa, Pc, Usuario, Status)
+                VALUES (%s, %s, %s, %s, 1)
+            """, [p_clean, m_clean, pc_clean, u_clean])
+            cache.set(key, pc_clean, timeout=_get_mesa_lock_ttl())
+            return {'ok': True}
+
+        status_int = _parse_control_status(fila[0])
+        pc_actual = str(fila[1] or '').strip()
+
+        if status_int == 0 or pc_actual == pc_clean:
+            cursor.execute("""
+                UPDATE ControlMesas
+                SET Status = 1, Usuario = %s, Pc = %s
+                WHERE PVenta = %s AND NumMesa = %s
+            """, [u_clean, pc_clean, p_clean, m_clean])
+            cache.set(key, pc_clean, timeout=_get_mesa_lock_ttl())
+            return {'ok': True}
+
+        nombre_usuario = (
+            str(fila[3] or '').strip()
+            or str(fila[2] or '').strip()
+            or 'otro usuario'
+        )
+        return {
+            'ok': False,
+            'usuario_bloqueo': nombre_usuario,
+            'es_web': pc_actual.startswith('WEB_'),
+        }
+
+
+def renovar_bloqueo_mesa(punto, numero_mesa, pc_id):
+    """Renueva el TTL del heartbeat en caché si `pc_id` mantiene el bloqueo activo."""
+    p_clean = str(punto or '').strip()[:5]
+    m_clean = str(numero_mesa or '').strip()[:4]
+    pc_clean = str(pc_id or '').strip()[:20]
+    if not p_clean or not m_clean or not pc_clean.startswith('WEB_'):
+        return False
+
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT TOP 1 Pc
+            FROM ControlMesas
+            WHERE PVenta = %s AND NumMesa = %s AND Status = 1
+        """, [p_clean, m_clean])
+        fila = cursor.fetchone()
+
+    if not fila or str(fila[0] or '').strip() != pc_clean:
+        return False
+
+    cache.set(_mesa_lock_cache_key(p_clean, m_clean), pc_clean, timeout=_get_mesa_lock_ttl())
+    return True
+
+
+def liberar_bloqueo_mesa(punto, numero_mesa, pc_id):
+    """Libera (`Status = 0`) el bloqueo de una mesa si pertenece a la sesión web indicada."""
+    p_clean = str(punto or '').strip()[:5]
+    m_clean = str(numero_mesa or '').strip()[:4]
+    pc_clean = str(pc_id or '').strip()[:20]
+    if not p_clean or not m_clean or not pc_clean.startswith('WEB_'):
+        return False
+
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            UPDATE ControlMesas
+            SET Status = 0
+            WHERE PVenta = %s AND NumMesa = %s AND Pc = %s AND Status = 1
+        """, [p_clean, m_clean, pc_clean])
+        liberada = bool((cursor.rowcount or 0) > 0)
+
+    key = _mesa_lock_cache_key(p_clean, m_clean)
+    if cache.get(key) in (None, pc_clean):
+        cache.delete(key)
+    return liberada
+
+
+@transaction.atomic
+def liberar_bloqueos_sesion(pc_id):
+    """Libera todas las mesas bloqueadas en `ControlMesas` por una sesión web (`WEB_*`)."""
+    pc_clean = str(pc_id or '').strip()[:20]
+    if not pc_clean.startswith('WEB_'):
+        return 0
+
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT PVenta, NumMesa
+            FROM ControlMesas
+            WHERE Status = 1 AND Pc = %s
+        """, [pc_clean])
+        filas = cursor.fetchall()
+        if not filas:
+            return 0
+
+        cursor.execute("""
+            UPDATE ControlMesas
+            SET Status = 0
+            WHERE Status = 1 AND Pc = %s
+        """, [pc_clean])
+
+    for fila in filas:
+        p_bd = str(fila[0] or '').strip()
+        m_bd = str(fila[1] or '').strip()
+        if p_bd and m_bd:
+            key = _mesa_lock_cache_key(p_bd, m_bd)
+            if cache.get(key) in (None, pc_clean):
+                cache.delete(key)
+
+    return len(filas)
+
+
+def verificar_bloqueo_activo_mesa(punto, numero_mesa, pc_id, requerir_propio=True):
+    """Valida si `pc_id` conserva permiso para operar sobre una mesa.
+
+    Con `requerir_propio=True` exige `Status = 1` y `Pc == pc_id`.
+    Con `requerir_propio=False` permite operar solo si otro `Pc` no la tiene bloqueada.
+    """
+    p_clean = str(punto or '').strip()[:5]
+    m_clean = str(numero_mesa or '').strip()[:4]
+    pc_clean = str(pc_id or '').strip()[:20]
+    if not p_clean or not m_clean:
+        return False
+
+    liberar_bloqueos_web_expirados(punto=p_clean, numero_mesa=m_clean)
+
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT TOP 1 Status, Pc
+            FROM ControlMesas
+            WHERE PVenta = %s AND NumMesa = %s
+        """, [p_clean, m_clean])
+        fila = cursor.fetchone()
+
+    if not fila:
+        return not requerir_propio
+
+    status_int = _parse_control_status(fila[0])
+    pc_actual = str(fila[1] or '').strip()
+
+    if requerir_propio:
+        return bool(pc_clean.startswith('WEB_') and status_int == 1 and pc_actual == pc_clean)
+
+    return not (status_int == 1 and pc_actual != pc_clean)
 
 
 def getPuntosVenta():
@@ -49,6 +335,8 @@ def getEstadoMesas(codigoPunto):
         list[dict]: Una lista de diccionarios, cada uno representando el estado
                     de una mesa con detalles como 'numero', 'estado', 'total', etc.
     """
+    liberar_bloqueos_web_expirados(punto=codigoPunto)
+
     with connection.cursor() as cursor:
         # 1. Obtener todas las mesas base para el punto de venta.
         cursor.execute("SELECT Mesa FROM Mesas WHERE Punto = %s ORDER BY LEN(Mesa), Mesa", [codigoPunto])
@@ -104,17 +392,20 @@ def getEstadoMesas(codigoPunto):
         # 3. Obtener las mesas bloqueadas desde ControlMesas.
         sql_bloqueos = """
             SELECT 
-                cm.NumMesa, u.Nombre AS UsuarioBloqueo
+                cm.NumMesa, u.Nombre AS UsuarioBloqueo, cm.Usuario
             FROM ControlMesas cm
             LEFT JOIN Usuarios u ON cm.Usuario = u.Id
-            WHERE cm.PVenta = %s AND cm.Status = '1'
+            WHERE cm.PVenta = %s AND cm.Status = 1
         """
         cursor.execute(sql_bloqueos, [codigoPunto])
         for fila in cursor.fetchall():
             mesa_num = fila[0].strip()
             if mesa_num in mesas_dict:
+                nombre_bloq = fila[1].strip() if fila[1] else ''
+                if not nombre_bloq and len(fila) > 2 and fila[2]:
+                    nombre_bloq = str(fila[2]).strip()
                 mesas_dict[mesa_num]['bloqueada'] = True
-                mesas_dict[mesa_num]['usuarioBloqueo'] = fila[1].strip() if fila[1] else ''
+                mesas_dict[mesa_num]['usuarioBloqueo'] = nombre_bloq
 
         return list(mesas_dict.values())
 
@@ -425,32 +716,65 @@ def actualizar_cubiertos_cuenta(folio, cantidad):
         cursor.execute(sql, [cantidad_int, folio])
 
 
-def verificar_estado_ocupacion(punto, numero):
-    """Verifica si una mesa activa está vacía (sin consumos).
+def verificar_estado_ocupacion(punto, numero, pc_id=None):
+    """Verifica bloqueo activo y si una mesa activa está vacía (sin consumos).
 
-    Primero, encuentra el folio activo de la mesa. Luego, comprueba si ese
-    folio tiene algún producto registrado en la tabla `Consumos`.
+    Primero expira bloqueos `WEB_*` vencidos. Luego comprueba si la mesa está
+    bloqueada por otra estación en `ControlMesas` y si tiene un folio activo
+    con productos registrados en `Consumos`.
 
     Args:
         punto (str): El código del punto de venta.
         numero (str): El número de la mesa.
+        pc_id (str | None): Identificador `web_pc_id` de la sesión actual.
 
     Returns:
-        dict | None: Un diccionario con el 'folio' y un booleano 'vacia'
-                     si la mesa está activa. Retorna None si la mesa no
-                     tiene una cuenta activa.
+        dict | None: Diccionario con 'folio', 'vacia', 'bloqueada' y 'usuario_bloqueo',
+                     o None si la mesa no tiene cuenta ni bloqueo activo.
     """
+    liberar_bloqueos_web_expirados(punto=punto, numero_mesa=numero)
+
     with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT TOP 1 cm.Pc, u.Nombre, cm.Usuario
+            FROM ControlMesas cm
+            LEFT JOIN Usuarios u ON cm.Usuario = u.Id
+            WHERE cm.PVenta = %s AND cm.NumMesa = %s AND cm.Status = 1
+        """, [punto, numero])
+        fila_bloq = cursor.fetchone()
+
         cursor.execute("SELECT Folio FROM CtasMesas WHERE Punto = %s AND Mesa = %s AND Status = '0'", [punto, numero])
         fila_folio = cursor.fetchone()
+        folio = fila_folio[0] if fila_folio else None
+
+        if fila_bloq:
+            pc_bd = str(fila_bloq[0] or '').strip()
+            pc_solicitante = str(pc_id or '').strip()
+            if not pc_solicitante or pc_bd != pc_solicitante:
+                nombre_bloq = (
+                    str(fila_bloq[1] or '').strip()
+                    or str(fila_bloq[2] or '').strip()
+                    or 'otro usuario'
+                )
+                return {
+                    'folio': folio,
+                    'vacia': False,
+                    'bloqueada': True,
+                    'usuario_bloqueo': nombre_bloq,
+                }
+
         if not fila_folio:
             return None
-        
-        folio = fila_folio[0]
+
         cursor.execute("SELECT COUNT(*) FROM Consumos WHERE Folio = %s AND Status = '0' AND (sw IS NULL OR sw = '' OR sw = '0')", [folio])
         tiene_productos = cursor.fetchone()[0] > 0
-        
-        return {'folio': folio, 'vacia': not tiene_productos}
+
+        return {
+            'folio': folio,
+            'vacia': not tiene_productos,
+            'bloqueada': False,
+            'usuario_bloqueo': '',
+        }
 
 
 def anular_mesa_completa(folio):

@@ -16,7 +16,10 @@
          id="comanda-app"
          data-folio="{{ folio }}"
          data-punto="{{ punto }}"
-         data-url-seleccion-mesas="{% url 'seleccion_mesas' %}">
+         data-mesa="{{ numero }}"
+         data-url-seleccion-mesas="{% url 'seleccion_mesas' %}"
+         data-url-heartbeat="{% url 'api_heartbeat_mesa' %}"
+         data-url-cerrar-mesa="{% url 'api_cerrar_mesa' %}">
         
         <div class="panel-ticket">
             <div class="ticket-header">
@@ -285,6 +288,34 @@
                     </div>
 
                     <button type="button" class="btn btn-outline-secondary w-100 mt-3 fw-bold" data-bs-dismiss="modal">Cancelar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="modalInactividad" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false" aria-labelledby="modalInactividadLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-sm">
+            <div class="modal-content bg-white border-0 shadow-lg" style="border-radius: 20px;">
+                <div class="modal-body p-4 text-center">
+                    <div class="mb-3">
+                        <i class="fa-solid fa-clock text-warning" style="font-size: 3.2rem;"></i>
+                    </div>
+                    <h4 class="fw-bold text-dark mb-2" id="modalInactividadLabel">Mesa {{ numero }} inactiva</h4>
+                    <p class="text-secondary mb-3">
+                        La sesión de esta mesa se cerrará automáticamente en:
+                    </p>
+                    <div id="cuenta-regresiva-inactividad" class="cuenta-regresiva-inactividad mb-3">30 s</div>
+                    <p class="small text-muted mb-4">
+                        Si hay productos pendientes, se comandarán automáticamente antes de liberar la mesa.
+                    </p>
+                    <div class="d-grid gap-3">
+                        <button type="button" id="btn-seguir-atendiendo-inactividad" class="btn btn-success btn-lg fw-bold w-100 btn-inactividad-accion">
+                            <i class="fa-solid fa-hand-pointer me-2"></i>Seguir atendiendo
+                        </button>
+                        <button type="button" id="btn-salir-inactividad" class="btn btn-outline-danger btn-lg fw-bold w-100 btn-inactividad-accion">
+                            <i class="fa-solid fa-door-open me-2"></i>Salir y liberar mesa
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
