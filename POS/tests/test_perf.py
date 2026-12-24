@@ -92,14 +92,22 @@ class OfflineAssetsTests(SimpleTestCase):
             'vendor/fontawesome/webfonts/fa-v4compatibility.woff2',
             'vendor/fontawesome/webfonts/fa-v4compatibility.ttf',
             'POS/css/mesas.css',
+            'POS/js/common.js',
             'POS/js/mesas.js',
             'POS/css/comanda.css',
-            'POS/js/comanda.js',
+            'POS/js/comanda_state.js',
+            'POS/js/comanda_catalogo.js',
+            'POS/js/comanda_menu.js',
+            'POS/js/comanda_ticket.js',
         ]
         for rel in required_files:
             file_path = base_static / rel
             self.assertTrue(file_path.is_file(), msg=f"Falta archivo estático requerido: {rel}")
             self.assertGreater(file_path.stat().st_size, 0, msg=f"Archivo estático vacío: {rel}")
+        self.assertFalse(
+            (base_static / 'POS/js/comanda.js').exists(),
+            msg="El archivo monolítico POS/js/comanda.js debe estar eliminado.",
+        )
 
     def test_templates_have_no_external_cdns(self):
         base = Path(settings.BASE_DIR)

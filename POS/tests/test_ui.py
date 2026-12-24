@@ -50,6 +50,7 @@ class TemplateContrastTests(SimpleTestCase):
         self.assertContains(response, 'vendor/bootstrap/css/bootstrap.min.css')
         self.assertContains(response, 'vendor/fontawesome/css/all.min.css')
         self.assertContains(response, 'POS/css/mesas.css')
+        self.assertContains(response, 'POS/js/common.js')
         self.assertContains(response, 'POS/js/mesas.js')
         self.assertContains(response, 'manifest.json')
         self.assertContains(response, 'opacity: 0.7;')
@@ -81,7 +82,11 @@ class TemplateContrastTests(SimpleTestCase):
         self.assertContains(response, 'vendor/bootstrap/css/bootstrap.min.css')
         self.assertContains(response, 'vendor/fontawesome/css/all.min.css')
         self.assertContains(response, 'POS/css/comanda.css')
-        self.assertContains(response, 'POS/js/comanda.js')
+        self.assertContains(response, 'POS/js/common.js')
+        self.assertContains(response, 'POS/js/comanda_state.js')
+        self.assertContains(response, 'POS/js/comanda_catalogo.js')
+        self.assertContains(response, 'POS/js/comanda_menu.js')
+        self.assertContains(response, 'POS/js/comanda_ticket.js')
         self.assertContains(response, 'manifest.json')
         self.assertContains(response, 'id="modalMultiplicador"')
         self.assertContains(response, 'data-folio="1001"')
@@ -90,10 +95,10 @@ class TemplateContrastTests(SimpleTestCase):
         self.assertNotContains(response, 'cdnjs.cloudflare.com')
 
         css_comanda = (Path(settings.BASE_DIR) / 'static' / 'POS' / 'css' / 'comanda.css').read_text(encoding='utf-8')
-        js_comanda = (Path(settings.BASE_DIR) / 'static' / 'POS' / 'js' / 'comanda.js').read_text(encoding='utf-8')
+        js_comanda_ticket = (Path(settings.BASE_DIR) / 'static' / 'POS' / 'js' / 'comanda_ticket.js').read_text(encoding='utf-8')
         self.assertIn('--color-grupo: #0ea5e9;', css_comanda)
         self.assertIn('.nota-ticket', css_comanda)
-        self.assertNotIn("noteElement.className = 'text-warning", js_comanda)
+        self.assertNotIn("noteElement.className = 'text-warning", js_comanda_ticket)
 
 
 class TemplateStructureAndTouchUxTests(SimpleTestCase):

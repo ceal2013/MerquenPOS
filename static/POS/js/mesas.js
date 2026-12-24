@@ -22,43 +22,7 @@
     }
 
     function mostrarToast(mensaje, tipo = 'danger') {
-        const container = document.getElementById('toast-container-mesas');
-        if (!container) return;
-
-        const estilos = {
-            success: { bg: 'text-bg-success', close: 'btn-close btn-close-white' },
-            warning: { bg: 'text-bg-warning text-dark', close: 'btn-close' },
-            info: { bg: 'text-bg-info text-dark', close: 'btn-close' },
-            danger: { bg: 'text-bg-danger', close: 'btn-close btn-close-white' }
-        };
-        const estilo = estilos[tipo] || estilos.danger;
-
-        const toastEl = document.createElement('div');
-        toastEl.className = `toast align-items-center ${estilo.bg} border-0 shadow`;
-        toastEl.setAttribute('role', 'alert');
-        toastEl.setAttribute('aria-live', 'assertive');
-        toastEl.setAttribute('aria-atomic', 'true');
-
-        const wrapper = document.createElement('div');
-        wrapper.className = 'd-flex';
-
-        const body = document.createElement('div');
-        body.className = 'toast-body fw-semibold';
-        body.textContent = mensaje;
-
-        const closeBtn = document.createElement('button');
-        closeBtn.type = 'button';
-        closeBtn.className = `${estilo.close} me-2 m-auto`;
-        closeBtn.setAttribute('data-bs-dismiss', 'toast');
-        closeBtn.setAttribute('aria-label', 'Cerrar');
-
-        wrapper.append(body, closeBtn);
-        toastEl.appendChild(wrapper);
-        container.appendChild(toastEl);
-
-        const toast = new bootstrap.Toast(toastEl, { delay: 3500 });
-        toastEl.addEventListener('hidden.bs.toast', () => toastEl.remove());
-        toast.show();
+        return window.MerquenPOS.mostrarToast(mensaje, tipo, 'toast-container-mesas');
     }
 
     function hayModalAbierto() {
@@ -263,7 +227,7 @@
     function confirmarAnulacion() {
         if (anulandoMesa) return;
         const folio = document.getElementById('hdn-folio-anular').value;
-        const token = document.querySelector('[name=csrfmiddlewaretoken]').value;
+        const token = (document.querySelector('[name=csrfmiddlewaretoken]') || {}).value || window.MerquenPOS.getCookie('csrftoken');
         const btnAnular = document.getElementById('btn-confirmar-anular-mesa');
 
         anulandoMesa = true;
