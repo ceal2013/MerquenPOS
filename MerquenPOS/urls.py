@@ -11,6 +11,9 @@ urlpatterns = [
     # Ruta para ejecutar la función de cierre de sesión
     path('logout/', global_views.logout_global, name='logout'),
     
+    # Diagnóstico liviano para monitoreo (sin login)
+    path('health/', global_views.health_view, name='health'),
+    
     # Inclusión de las rutas específicas del módulo de mesas y pedidos
     path('pos/', include('POS.urls')),
 ]

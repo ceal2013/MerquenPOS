@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copiar a staticfiles\web.config (generado por collectstatic) para que IIS
+  sirva los archivos estáticos directamente, sin invocar a Python.
+  Debe configurarse el directorio virtual /static apuntando a staticfiles\.
+-->
+<configuration>
+  <system.webServer>
+    <handlers>
+      <clear />
+      <add name="StaticFile"
+           path="*"
+           verb="*"
+           modules="StaticFileModule"
+           resourceType="File"
+           requireAccess="Read" />
+    </handlers>
+  </system.webServer>
+</configuration>

@@ -117,6 +117,13 @@ def obtener_turno_activo():
         except Exception:
             return {'fecha': 'Error BD', 'turno_texto': 'Error BD', 'turno_bd': '1'}
 
+
+def verificar_conexion_db():
+    """Healthcheck mínimo: ejecuta SELECT 1. Propaga la excepción si la BD no responde."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1")
+        cursor.fetchone()
+
 # =====================================================================
 # BLOQUE 2: PLANO DE MESAS
 # Dibuja la pantalla inicial y los estados de color de las mesas.
