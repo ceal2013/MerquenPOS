@@ -276,16 +276,16 @@ class SecurityServicesTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             services.actualizar_cubiertos_cuenta('1001', 'abc')
 
-    @patch('POS.services.verificar_tiene_consumos', return_value=True)
-    @patch('POS.services.connection')
+    @patch('POS.services.mesas.verificar_tiene_consumos', return_value=True)
+    @patch('POS.services.mesas.connection')
     def test_anular_cuenta_blocks_when_consumos_exist_and_not_authorized(self, mock_conn, mock_tiene):
         with self.assertRaises(ValueError):
             services.anular_cuenta('1001', permitir_con_consumos=False)
         mock_conn.cursor.assert_not_called()
 
-    @patch('POS.services.obtener_turno_activo', return_value={'fecha': '17/11/2026', 'turno_bd': '1'})
-    @patch('POS.services.obtener_precio_producto', return_value=9500.0)
-    @patch('POS.services.connection')
+    @patch('POS.services.comandas.obtener_turno_activo', return_value={'fecha': '17/11/2026', 'turno_bd': '1'})
+    @patch('POS.services.comandas.obtener_precio_producto', return_value=9500.0)
+    @patch('POS.services.comandas.connection')
     def test_agregar_producto_consumo_uses_server_price_and_rejects_negative_qty(
         self, mock_conn, mock_precio, mock_turno
     ):
@@ -321,7 +321,7 @@ class SecurityServicesTests(SimpleTestCase):
         self.assertIn(9500.0, insert_call_args)
         self.assertNotIn(1, [x for x in insert_call_args if isinstance(x, float)])
 
-    @patch('POS.services.connection')
+    @patch('POS.services.impresion.connection')
     def test_comandar_ticket_uses_updlock_rowlock_and_prevents_duplicates(self, mock_conn):
         mock_cursor = MagicMock()
         mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
@@ -350,8 +350,8 @@ class SecurityServicesTests(SimpleTestCase):
         mock_cursor.executemany.assert_not_called()
         self.assertEqual(mock_cursor.execute.call_count, 1)
 
-    @patch('POS.services.obtener_garzon_usuario', return_value='01')
-    @patch('POS.services.connection')
+    @patch('POS.services.mesas.obtener_garzon_usuario', return_value='01')
+    @patch('POS.services.mesas.connection')
     def test_validar_acceso_folio_enforces_ownership_and_supervisor_override(self, mock_conn, mock_garzon):
         mock_cursor = MagicMock()
         mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
@@ -485,7 +485,7 @@ class CatalogCacheTests(SimpleTestCase):
         cache.clear()
 
     @override_settings(CATALOG_CACHE_TTL=120)
-    @patch('POS.services.connection')
+    @patch('POS.services.catalogo.connection')
     def test_catalog_queries_use_cache_within_ttl(self, mock_conn):
         mock_cursor = MagicMock()
         mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
@@ -535,7 +535,7 @@ class CatalogCacheTests(SimpleTestCase):
         self.assertEqual(mock_cursor.execute.call_count, 1)
 
     @override_settings(CATALOG_CACHE_TTL=0)
-    @patch('POS.services.connection')
+    @patch('POS.services.catalogo.connection')
     def test_catalog_cache_disabled_when_ttl_is_zero(self, mock_conn):
         mock_cursor = MagicMock()
         mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
