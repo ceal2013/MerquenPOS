@@ -41,7 +41,10 @@ MerquenPOS/
 │   ├── urls.py          # Rutas del módulo POS
 │   └── tests.py         # Suite de pruebas unitarias y de seguridad
 ├── static/              # Recursos estáticos locales (logos, POS CSS/JS y vendor Bootstrap/Font Awesome)
+├── deploy/              # Plantillas IIS versionadas (web.config.example, staticfiles_web.config.example)
+├── docs/                # arquitectura.md y despliegue_iis.md
 ├── templates/           # Plantillas HTML responsivas
+│   ├── base.html        # Plantilla base compartida (PWA, Bootstrap local)
 │   ├── login.html       # Pantalla de acceso táctil
 │   └── POS/
 │       ├── mesas.html   # Mapa de mesas por punto de venta
@@ -124,8 +127,10 @@ python manage.py runserver 0.0.0.0:8000
 El proyecto cuenta con pruebas automatizadas para validar las reglas de seguridad, integridad de precios, autorizaciones y renderizado de plantillas:
 
 ```bash
-python manage.py test POS
+python manage.py test
 ```
+
+Diagnóstico rápido en ejecución: `GET /health/` devuelve `200` si SQL Server responde o `503` si no (sin detalles internos). Los logs rotan en `logs/merquenpos.log`.
 
 ---
 
@@ -144,11 +149,14 @@ Al desplegar el sistema en el servidor de un cliente (hotel o restaurante):
    ```bash
    python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
    ```
+3. **Configura IIS con las plantillas de `deploy/`:** copia `deploy/web.config.example` a `web.config` y `deploy/staticfiles_web.config.example` a `staticfiles/web.config`, ajustando las rutas del servidor. Guía completa en [`docs/despliegue_iis.md`](docs/despliegue_iis.md).
+
+> Arquitectura, tablas legacy y mapa de endpoints: [`docs/arquitectura.md`](docs/arquitectura.md). Reglas de desarrollo y flujo Git: [`AGENTS.md`](AGENTS.md).
 
 ---
 
 ## 🔒 Buenas Prácticas de Seguridad
 
 * **Nunca subas el archivo `.env` al repositorio.** Utiliza siempre `.env.example` como referencia.
-* El archivo `.gitignore` ya excluye `.env`, `*.log`, `__pycache__/` y `venv/`.
+* El archivo `.gitignore` ya excluye `.env`, `logs/`, `*.log`, `web.config` reales, `staticfiles/`, `__pycache__/` y `venv/`.
 * Mantén `DJANGO_DEBUG=False` en cualquier entorno accesible por red en producción.
