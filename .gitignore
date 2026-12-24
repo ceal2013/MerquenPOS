@@ -15,3 +15,14 @@ __pycache__/
 
 # Base de datos SQLite por defecto (aunque usaremos SQL Server, es buena práctica)
 db.sqlite3
+
+# Logs de ejecución (rotativos)
+logs/
+*.log
+
+# Configuración IIS real por servidor (usar deploy/*.example como plantilla)
+/web.config
+/staticfiles/
+
+# Evita ignorar las plantillas versionadas
+!deploy/*.example

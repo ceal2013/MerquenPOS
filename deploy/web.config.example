@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plantilla IIS + wfastcgi para MerquenPOS.
+  Copiar a la raíz del proyecto como web.config y ajustar las rutas del servidor.
+  El web.config real NO se versiona (está en .gitignore).
+-->
+<configuration>
+  <appSettings>
+    <add key="PYTHONPATH" value="C:\Web\MerquenPOS" />
+    <add key="WSGI_HANDLER" value="MerquenPOS.wsgi.application" />
+    <add key="DJANGO_SETTINGS_MODULE" value="MerquenPOS.settings" />
+  </appSettings>
+  <system.webServer>
+    <handlers>
+      <add name="MerquenPOS-FastCGI"
+           path="*"
+           verb="*"
+           modules="FastCgiModule"
+           scriptProcessor="C:\Web\MerquenPOS\venv\Scripts\python.exe|C:\Web\MerquenPOS\venv\Lib\site-packages\wfastcgi.py"
+           resourceType="Unspecified"
+           requireAccess="Script" />
+    </handlers>
+  </system.webServer>
+</configuration>
