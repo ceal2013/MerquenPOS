@@ -57,6 +57,8 @@ class TemplateContrastTests(SimpleTestCase):
         self.assertContains(response, 'POS/js/mesas.js')
         self.assertContains(response, 'manifest.json')
         self.assertContains(response, 'opacity: 0.7;')
+        self.assertContains(response, 'id="modalRetomarMesa"')
+        self.assertContains(response, 'id="btn-confirmar-retomar-mesa"')
         self.assertNotContains(response, 'cdn.jsdelivr.net')
         self.assertNotContains(response, 'cdnjs.cloudflare.com')
 

@@ -24,13 +24,13 @@ MerquenPOS/
 │   └── asgi.py                   # Punto de entrada ASGI generado por Django
 ├── POS/                          # Aplicación principal del Punto de Venta
 │   ├── services/                 # Única capa de SQL Server, dividida por dominio
-│   │   ├── __init__.py           # Re-exporta las 43 funciones públicas (__all__)
+│   │   ├── __init__.py           # Re-exporta las 44 funciones públicas (__all__)
 │   │   ├── auth.py               # Login, usuarios, turno activo, garzón, healthcheck
 │   │   ├── mesas.py              # Puntos de venta, plano de mesas, cuentas y bloqueo ControlMesas
 │   │   ├── catalogo.py           # Familias, grupos, productos, tarifas, variedades, menús y caché
 │   │   ├── comandas.py           # Consumos, menús armables, notas, subcuentas y traspasos
 │   │   └── impresion.py          # comandar_ticket y despacho a áreas de preparación
-│   ├── views.py                  # 3 vistas HTML y 19 endpoints AJAX JSON
+│   ├── views.py                  # 3 vistas HTML y 20 endpoints AJAX JSON
 │   ├── urls.py                   # Definición de rutas bajo /pos/
 │   ├── tests/                    # Suite unitaria modular (SimpleTestCase + mocks)
 │   │   ├── __init__.py
@@ -62,7 +62,7 @@ MerquenPOS/
 ```
 
 ### Notas estructurales verificadas
-- `POS/services/` está organizado en 5 módulos de dominio: `auth.py` (configuración global, login, turno y healthcheck), `mesas.py` (plano de mesas, cuentas, validación de folios y concurrencia `ControlMesas`), `catalogo.py` (catálogo dinámico, tarifas, variedades, menús y caché), `comandas.py` (consumos, notas, subcuentas y traspasos) e `impresion.py` (despacho a cocina/bar/etc.). `POS/services/__init__.py` re-exporta explícitamente las 43 funciones públicas en `__all__`.
+- `POS/services/` está organizado en 5 módulos de dominio: `auth.py` (configuración global, login, turno y healthcheck), `mesas.py` (plano de mesas, cuentas, validación de folios y concurrencia `ControlMesas`), `catalogo.py` (catálogo dinámico, tarifas, variedades, menús y caché), `comandas.py` (consumos, notas, subcuentas y traspasos) e `impresion.py` (despacho a cocina/bar/etc.). `POS/services/__init__.py` re-exporta explícitamente las 44 funciones públicas en `__all__`.
 - En el frontend, `static/POS/js/common.js` centraliza `getCookie`, `mostrarToast` y `parseJsonResponse` bajo `window.MerquenPOS`. La pantalla de comanda carga en orden determinista `common.js`, `comanda_state.js`, `comanda_catalogo.js`, `comanda_menu.js` y `comanda_ticket.js` compartiendo estado bajo `window.MerquenPOS.comanda` (sin bundlers ni ES Modules).
 - `POS/views.py` mantiene en `abrir_mesa_view` referencias GET a `POS/confirmar_anulacion.html` y `POS/cubiertos.html`, plantillas que no existen en `templates/POS/` porque la operación actual desde `templates/POS/mesas.html` resuelve apertura de cubiertos y anulación de mesas vacías mediante modales Bootstrap y endpoints AJAX.
 - `STATIC_ROOT` apunta a `BASE_DIR / 'staticfiles'` (generado en servidor mediante `collectstatic`).
@@ -167,7 +167,8 @@ La tabla `Usuarios` almacena las contraseñas en **texto plano** (`Usuarios.Pass
 - **Prohibido `DELETE`:** `ControlMesas` solo alterna `Status` entre `0` y `1` (con `INSERT` únicamente cuando la fila `(PVenta, NumMesa)` aún no existe).
 - **Inactividad en tablet (4:30 + 30 s = 5:00 min):** `comanda_ticket.js` evalúa el tiempo real (`Date.now()`) desde la última interacción (`pointerdown`, `keydown`, `input`, `click`). Mientras haya actividad reciente, envía `POST /pos/api/mesa/heartbeat/` como máximo cada 60 s. A los 4 min 30 s (`270 s`) abre `#modalInactividad` con cuenta regresiva en vivo de `30 s` → `0 s` (**Seguir atendiendo** / **Salir y liberar mesa**). Al llegar a `0 s` llama a `POST /pos/api/mesa/cerrar/` (comanda pendientes y libera `ControlMesas`) y redirige a `/pos/mesas/?motivo=inactividad&mesa=<numero>`.
 - **Red de seguridad en servidor (`MESA_LOCK_TTL`):** Cada bloqueo `WEB_` registra un heartbeat en `django.core.cache` (default `330 s`). Al consultar `getEstadoMesas`, `verificar_estado_ocupacion`, `adquirir_bloqueo_mesa` o `verificar_bloqueo_activo_mesa`, `liberar_bloqueos_web_expirados()` detecta cualquier fila `WEB_*` sin heartbeat vigente, comanda automáticamente los consumos pendientes (`Flag = '0'`) del folio activo mediante `comandar_ticket()` y actualiza `ControlMesas.Status = 0`.
-- **Liberación explícita y pérdidas de bloqueo (`409`):** `seleccion_mesas_view` y `logout_global` ejecutan `liberar_bloqueos_sesion(web_pc_id)`. Si otra estación tomó la mesa, las escrituras AJAX y el heartbeat responden HTTP `409` (`status: 'lock_lost'`) y la UI redirige al plano de mesas con aviso Toast.
+- **Liberación explícita, re-login y pérdidas de bloqueo (`409`):** `seleccion_mesas_view`, `logout_global` y `login_global_view` (cuando ya existía un `web_pc_id` previo en sesión, antes de `cycle_key()`) ejecutan `liberar_bloqueos_sesion(web_pc_id)` para evitar bloqueos huérfanos. Si otra estación tomó la mesa, las escrituras AJAX y el heartbeat responden HTTP `409` (`status: 'lock_lost'`) y la UI redirige al plano de mesas con aviso Toast.
+- **Retomar bloqueo propio `WEB_*`:** Desde el plano de mesas, solo cuando `ControlMesas.Status = 1`, `Pc` comienza con `WEB_` y `Usuario` coincide con el `Id` del usuario autenticado (`puedeRetomar` / `puede_retomar`), la UI abre `#modalRetomarMesa` y llama a `POST /pos/api/mesa/retomar/` (`retomar_bloqueo_mesa`), que reasigna `ControlMesas.Pc` y el heartbeat al nuevo `web_pc_id` (invalidando automáticamente la sesión anterior con HTTP `409`). Los bloqueos de otros usuarios o de VB6 (`Pc` sin `WEB_`) nunca pueden retomarse.
 
 ---
 
@@ -177,7 +178,7 @@ La tabla `Usuarios` almacena las contraseñas en **texto plano** (`Usuarios.Pass
 
 **Pantallas HTML (3):** `mesas/` (`seleccion_mesas`), `mesa/<punto>/<numero>/` (`abrir_mesa`, redirige), `comanda/<punto>/<numero>/<folio>/` (`comanda`).
 
-**Endpoints AJAX JSON (19):**
+**Endpoints AJAX JSON (20):**
 
 | Ruta | Vista | Método | Función |
 | :--- | :--- | :--- | :--- |
@@ -196,6 +197,7 @@ La tabla `Usuarios` almacena las contraseñas en **texto plano** (`Usuarios.Pass
 | `api/ticket/comandar/` | `api_comandar_ticket` | POST | Enviar pendientes a despacho |
 | `api/ticket/anular/` | `api_anular_ticket` | POST | Anular cuenta (con consumos solo admin/supervisor) |
 | `api/mesa/verificar/<punto>/<numero>/` | `api_verificar_mesa_vacia` | GET | Detectar mesa fantasma y bloqueo `ControlMesas` |
+| `api/mesa/retomar/` | `api_retomar_mesa` | POST | Retomar bloqueo propio `WEB_*` (`409` si ajeno o VB6) |
 | `api/mesa/heartbeat/` | `api_heartbeat_mesa` | POST | Renovar heartbeat de bloqueo `WEB_*` (`409` si se perdió) |
 | `api/mesa/cerrar/` | `api_cerrar_mesa` | POST | Comandar pendientes (si existen) y liberar `ControlMesas` |
 | `api/mesa/anular/` | `api_anular_mesa` | POST | Liberar mesa vacía |
