@@ -1,22 +1,16 @@
+{% extends "base.html" %}
 {% load static %}
-<!DOCTYPE html>
-<html lang="es">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <meta name="theme-color" content="#8B1E1E">
-    <meta name="mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <title>Mesa {{ numero }} - Folio {{ folio }}</title>
-    <link rel="icon" href="{% static 'merquenpos.ico' %}" type="image/x-icon">
-    <link rel="apple-touch-icon" href="{% static 'icons/icon-192.png' %}">
-    <link rel="manifest" href="{% static 'manifest.json' %}">
-    <link href="{% static 'vendor/bootstrap/css/bootstrap.min.css' %}" rel="stylesheet">
+
+{% block viewport %}<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">{% endblock %}
+
+{% block title %}Mesa {{ numero }} - Folio {{ folio }}{% endblock %}
+
+{% block extra_css %}
     <link href="{% static 'vendor/fontawesome/css/all.min.css' %}" rel="stylesheet">
     <link href="{% static 'POS/css/comanda.css' %}" rel="stylesheet">
-</head>
-<body>
+{% endblock %}
+
+{% block content %}
 
     <div class="pos-container"
          id="comanda-app"
@@ -300,8 +294,8 @@
 
     {{ consumos_previos|json_script:"consumos-data" }}
     {{ cuentas_activas|json_script:"cuentas-data" }}
+{% endblock %}
 
-    <script src="{% static 'vendor/bootstrap/js/bootstrap.bundle.min.js' %}"></script>
+{% block extra_js %}
     <script src="{% static 'POS/js/comanda.js' %}"></script>
-</body>
-</html>
+{% endblock %}
