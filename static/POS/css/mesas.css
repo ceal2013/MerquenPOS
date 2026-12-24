@@ -93,4 +93,5 @@ body {
 .tecla-borrar { color: #ef4444; }
 .tecla-aceptar { background-color: #10b981; color: white; border: none; }
 .tecla-aceptar:active { background-color: #059669; }
+.btn-modal-tactil { min-height: 48px; touch-action: manipulation; user-select: none; -webkit-tap-highlight-color: transparent; }
 .toast-container .toast { pointer-events: auto; }

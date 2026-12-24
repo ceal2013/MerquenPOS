@@ -5,16 +5,20 @@
 
     let modalCubiertosObj = null;
     let modalAnularObj = null;
+    let modalRetomarObj = null;
     let refreshIntervalId = null;
     let refrescoEnCurso = false;
     let valorActual = '';
     let enviandoCubiertos = false;
     let anulandoMesa = false;
+    let retomandoMesa = false;
+    let mesaRetomarPendiente = null;
 
     const bodyData = document.body ? document.body.dataset : {};
     const API_MESAS_BASE = bodyData.apiMesasBase || '/pos/api/mesas/';
     const API_VERIFICAR_BASE = bodyData.apiVerificarBase || '/pos/api/mesa/verificar/';
     const API_ANULAR_MESA = bodyData.apiAnularMesa || '/pos/api/mesa/anular/';
+    const API_RETOMAR_MESA = bodyData.apiRetomarMesa || '/pos/api/mesa/retomar/';
     const MESA_ABRIR_BASE = bodyData.mesaAbrirBase || '/pos/mesa/';
 
     function getDisplayEl() {
@@ -116,6 +120,7 @@
         const numeroTexto = mesa.numero == null ? '' : String(mesa.numero);
         const estadoTexto = mesa.estado == null ? 'libre' : String(mesa.estado);
         const estaBloqueada = Boolean(mesa.bloqueada);
+        const puedeRetomar = Boolean(mesa.puedeRetomar);
         const usuarioBloqueo = mesa.usuarioBloqueo == null ? '' : String(mesa.usuarioBloqueo);
 
         const card = document.createElement('div');
@@ -123,6 +128,7 @@
         card.dataset.punto = String(puntoCodigo);
         card.dataset.numero = numeroTexto;
         card.dataset.bloqueada = estaBloqueada ? 'true' : 'false';
+        card.dataset.puedeRetomar = puedeRetomar ? 'true' : 'false';
         card.dataset.usuarioBloqueo = usuarioBloqueo;
         card.dataset.estado = estadoTexto;
 
@@ -182,18 +188,98 @@
         return col;
     }
 
-    function handleMesaCardClick(punto, numero, estaBloqueada, usuarioBloqueo, estadoVisual) {
+    function abrirModalCubiertos(punto, numero) {
+        document.getElementById('formCubiertos').action = `${MESA_ABRIR_BASE}${encodeURIComponent(punto)}/${encodeURIComponent(numero)}/`;
+        document.getElementById('lbl-mesa-modal').textContent = numero;
+        valorActual = '';
+        actualizarPantalla();
+        modalCubiertosObj.show();
+    }
+
+    function abrirModalRetomar(punto, numero) {
+        mesaRetomarPendiente = { punto: punto, numero: numero };
+        const lblNum = document.getElementById('lbl-mesa-retomar');
+        if (lblNum) lblNum.textContent = numero;
+        if (modalRetomarObj) {
+            modalRetomarObj.show();
+        }
+    }
+
+    function ejecutarAlCerrarRetomar(callback) {
+        const modalRetomarEl = document.getElementById('modalRetomarMesa');
+        if (!modalRetomarObj || !modalRetomarEl || !modalRetomarEl.classList.contains('show')) {
+            callback();
+            return;
+        }
+        modalRetomarEl.addEventListener('hidden.bs.modal', callback, { once: true });
+        modalRetomarObj.hide();
+    }
+
+    function confirmarRetomarMesa() {
+        if (retomandoMesa || !mesaRetomarPendiente) return;
+        const { punto, numero } = mesaRetomarPendiente;
+        const token = (document.querySelector('[name=csrfmiddlewaretoken]') || {}).value || window.MerquenPOS.getCookie('csrftoken');
+        const btnRetomar = document.getElementById('btn-confirmar-retomar-mesa');
+        const btnCancelar = document.getElementById('btn-cancelar-retomar-mesa');
+
+        retomandoMesa = true;
+        if (btnRetomar) btnRetomar.disabled = true;
+        if (btnCancelar) btnCancelar.disabled = true;
+
+        fetch(API_RETOMAR_MESA, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': token
+            },
+            body: JSON.stringify({ punto: punto, mesa: numero })
+        })
+        .then(async response => {
+            const data = await response.json().catch(() => ({}));
+            if (response.status === 409) {
+                mostrarToast(data.message || data.error || 'No se pudo retomar la mesa porque está en uso.', 'warning', 5000);
+                ejecutarAlCerrarRetomar(() => refreshActiveTabData(punto));
+                return;
+            }
+            if (!response.ok || data.status !== 'ok') {
+                throw new Error(data.message || data.error || 'No se pudo retomar la mesa.');
+            }
+            if (data.libre) {
+                ejecutarAlCerrarRetomar(() => abrirModalCubiertos(punto, numero));
+            } else if (data.vacia) {
+                ejecutarAlCerrarRetomar(() => {
+                    document.getElementById('lbl-mesa-anular').textContent = numero;
+                    document.getElementById('hdn-folio-anular').value = data.folio;
+                    document.getElementById('hdn-url-seguir').value = data.url_comanda;
+                    modalAnularObj.show();
+                });
+            } else if (data.url_comanda) {
+                window.location.href = data.url_comanda;
+            }
+        })
+        .catch(error => {
+            mostrarToast(error.message || 'Error de red al retomar la mesa.', 'danger', 5000);
+            ejecutarAlCerrarRetomar(() => refreshActiveTabData(punto));
+        })
+        .finally(() => {
+            retomandoMesa = false;
+            if (btnRetomar) btnRetomar.disabled = false;
+            if (btnCancelar) btnCancelar.disabled = false;
+        });
+    }
+
+    function handleMesaCardClick(punto, numero, estaBloqueada, usuarioBloqueo, estadoVisual, puedeRetomar) {
         if (estaBloqueada === true) {
+            if (puedeRetomar === true) {
+                abrirModalRetomar(punto, numero);
+                return;
+            }
             mostrarToast(`MESA OCUPADA: siendo utilizada por ${usuarioBloqueo || 'otro usuario'}.`, 'warning');
             return;
         }
 
         if (estadoVisual === 'libre') {
-            document.getElementById('formCubiertos').action = `${MESA_ABRIR_BASE}${encodeURIComponent(punto)}/${encodeURIComponent(numero)}/`;
-            document.getElementById('lbl-mesa-modal').textContent = numero;
-            valorActual = '';
-            actualizarPantalla();
-            modalCubiertosObj.show();
+            abrirModalCubiertos(punto, numero);
         } else {
             fetch(`${API_VERIFICAR_BASE}${encodeURIComponent(punto)}/${encodeURIComponent(numero)}/`)
                 .then(async res => {
@@ -205,6 +291,10 @@
                 })
                 .then(data => {
                     if (data.bloqueada === true) {
+                        if (data.puede_retomar === true) {
+                            abrirModalRetomar(punto, numero);
+                            return;
+                        }
                         mostrarToast(`MESA OCUPADA: siendo utilizada por ${data.usuario_bloqueo || 'otro usuario'}.`, 'warning', 5000);
                         refreshActiveTabData(punto);
                         return;
@@ -346,6 +436,7 @@
 
         const modalCubiertosEl = document.getElementById('modalCubiertos');
         const modalAnularEl = document.getElementById('modalAnularMesa');
+        const modalRetomarEl = document.getElementById('modalRetomarMesa');
 
         if (modalCubiertosEl) {
             modalCubiertosObj = new bootstrap.Modal(modalCubiertosEl);
@@ -354,14 +445,34 @@
                 enviandoCubiertos = false;
                 const btnAceptar = document.getElementById('btn-aceptar-cubiertos');
                 if (btnAceptar) btnAceptar.disabled = false;
-                startAutoRefresh();
+                if (!hayModalAbierto()) startAutoRefresh();
             });
         }
 
         if (modalAnularEl) {
             modalAnularObj = new bootstrap.Modal(modalAnularEl);
             modalAnularEl.addEventListener('show.bs.modal', stopAutoRefresh);
-            modalAnularEl.addEventListener('hidden.bs.modal', startAutoRefresh);
+            modalAnularEl.addEventListener('hidden.bs.modal', () => {
+                if (!hayModalAbierto()) startAutoRefresh();
+            });
+        }
+
+        if (modalRetomarEl) {
+            modalRetomarObj = new bootstrap.Modal(modalRetomarEl);
+            modalRetomarEl.addEventListener('show.bs.modal', stopAutoRefresh);
+            modalRetomarEl.addEventListener('hidden.bs.modal', () => {
+                retomandoMesa = false;
+                mesaRetomarPendiente = null;
+                const btnRetomar = document.getElementById('btn-confirmar-retomar-mesa');
+                const btnCancelar = document.getElementById('btn-cancelar-retomar-mesa');
+                if (btnRetomar) btnRetomar.disabled = false;
+                if (btnCancelar) btnCancelar.disabled = false;
+                if (!hayModalAbierto()) startAutoRefresh();
+            });
+            const btnConfirmarRetomar = document.getElementById('btn-confirmar-retomar-mesa');
+            if (btnConfirmarRetomar) {
+                btnConfirmarRetomar.addEventListener('click', confirmarRetomarMesa);
+            }
         }
 
         // Polling inteligente: pausa en segundo plano y refresca una vez al volver
@@ -386,7 +497,8 @@
                     card.dataset.numero || '',
                     card.dataset.bloqueada === 'true',
                     card.dataset.usuarioBloqueo || '',
-                    card.dataset.estado || 'libre'
+                    card.dataset.estado || 'libre',
+                    card.dataset.puedeRetomar === 'true'
                 );
             });
         }

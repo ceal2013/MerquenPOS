@@ -89,7 +89,9 @@ def seleccion_mesas_view(request):
     if puntos_bd:
         # Cargamos el primero
         primer_punto = puntos_bd[0]
-        mesas_primer_punto = services.getEstadoMesas(primer_punto['codigo'])
+        mesas_primer_punto = services.getEstadoMesas(
+            primer_punto['codigo'], usuario_actual_id=usuario['id']
+        )
         puntos_con_mesas.append({
             'codigo': primer_punto['codigo'],
             'nombre': primer_punto['nombre'],
@@ -246,7 +248,8 @@ def api_get_mesas_punto(request, punto):
     """Devuelve el estado de las mesas para un punto de venta específico en formato JSON."""
     if request.method != 'GET':
         return _method_not_allowed('GET')
-    mesas = services.getEstadoMesas(punto)
+    usuario = request.session['usuario_activo']
+    mesas = services.getEstadoMesas(punto, usuario_actual_id=usuario['id'])
     return JsonResponse({'mesas': mesas})
 
 
@@ -634,8 +637,11 @@ def api_verificar_mesa_vacia(request, punto, numero):
     if request.method != 'GET':
         return _method_not_allowed('GET')
 
+    usuario = request.session['usuario_activo']
     web_pc_id = obtener_web_pc_id(request)
-    estado = services.verificar_estado_ocupacion(punto, numero, pc_id=web_pc_id)
+    estado = services.verificar_estado_ocupacion(
+        punto, numero, pc_id=web_pc_id, usuario_actual_id=usuario['id']
+    )
     if not estado:
         return JsonResponse({'error': 'Mesa no activa'}, status=404)
 
@@ -643,10 +649,11 @@ def api_verificar_mesa_vacia(request, punto, numero):
         return JsonResponse({
             'bloqueada': True,
             'usuario_bloqueo': estado.get('usuario_bloqueo') or 'otro usuario',
+            'puede_retomar': bool(estado.get('puede_retomar', False)),
         })
 
     try:
-        services.validar_acceso_folio(estado['folio'], request.session['usuario_activo'], punto=punto, numero_mesa=numero)
+        services.validar_acceso_folio(estado['folio'], usuario, punto=punto, numero_mesa=numero)
     except PermissionError as pe:
         return JsonResponse({'status': 'error', 'message': str(pe)}, status=403)
     
@@ -687,6 +694,61 @@ def api_anular_mesa(request):
     except Exception:
         logger.exception("Error en api_anular_mesa")
         return JsonResponse({'status': 'error', 'message': 'No se pudo anular la mesa.'}, status=500)
+
+
+@custom_login_required
+def api_retomar_mesa(request):
+    """Retoma un bloqueo propio `WEB_*` y devuelve el siguiente paso para abrir la mesa."""
+    data, error_resp = _parse_json_post(request)
+    if error_resp:
+        return error_resp
+
+    punto = str(data.get('punto') or '').strip()
+    mesa = str(data.get('mesa') or '').strip()
+    if not punto or not mesa:
+        return JsonResponse({'status': 'error', 'message': 'Faltan datos requeridos (punto, mesa).'}, status=400)
+
+    usuario = request.session['usuario_activo']
+    web_pc_id = obtener_web_pc_id(request)
+    try:
+        resultado = services.retomar_bloqueo_mesa(punto, mesa, usuario['id'], web_pc_id)
+        if not resultado.get('ok'):
+            usuario_bloq = resultado.get('usuario_bloqueo') or 'otro usuario'
+            msg = f"MESA OCUPADA: siendo utilizada por {usuario_bloq}."
+            return JsonResponse({'status': 'locked', 'error': msg, 'message': msg}, status=409)
+
+        estado = services.verificar_estado_ocupacion(
+            punto, mesa, pc_id=web_pc_id, usuario_actual_id=usuario['id']
+        )
+        if not estado or not estado.get('folio'):
+            return JsonResponse({
+                'status': 'ok',
+                'libre': True,
+                'vacia': True,
+                'folio': None,
+                'url_comanda': None,
+            })
+
+        folio = estado['folio']
+        try:
+            services.validar_acceso_folio(folio, usuario, punto=punto, numero_mesa=mesa)
+        except PermissionError as pe:
+            services.liberar_bloqueo_mesa(punto, mesa, web_pc_id)
+            return JsonResponse({'status': 'error', 'message': str(pe)}, status=403)
+
+        url_comanda = reverse('comanda', args=[punto, mesa, folio])
+        return JsonResponse({
+            'status': 'ok',
+            'libre': False,
+            'vacia': bool(estado.get('vacia')),
+            'folio': folio,
+            'url_comanda': url_comanda,
+        })
+    except (ValueError, TypeError) as ve:
+        return JsonResponse({'status': 'error', 'message': str(ve)}, status=400)
+    except Exception:
+        logger.exception("Error en api_retomar_mesa")
+        return JsonResponse({'status': 'error', 'message': 'No se pudo retomar la mesa.'}, status=500)
 
 
 @custom_login_required

@@ -27,6 +27,7 @@ urlpatterns = [
     
     # --- ENDPOINTS AJAX (Control de Mesas) ---
     path('api/mesa/verificar/<str:punto>/<str:numero>/', views.api_verificar_mesa_vacia, name='api_verificar_mesa_vacia'),
+    path('api/mesa/retomar/', views.api_retomar_mesa, name='api_retomar_mesa'),
     path('api/mesa/heartbeat/', views.api_heartbeat_mesa, name='api_heartbeat_mesa'),
     path('api/mesa/cerrar/', views.api_cerrar_mesa, name='api_cerrar_mesa'),
     path('api/mesa/anular/', views.api_anular_mesa, name='api_anular_mesa'),
