@@ -109,7 +109,8 @@ class ControlMesasServicesTests(SimpleTestCase):
         mock_comandar.assert_called_once_with('0000501')
 
         sqls = [call[0][0] for call in mock_cursor.execute.call_args_list]
-        self.assertIn("Pc LIKE 'WEB_%'", sqls[0])
+        self.assertIn('LTRIM(RTRIM(Pc)) LIKE %s', sqls[0])
+        self.assertEqual(mock_cursor.execute.call_args_list[0][0][1], ['WEB[_]%', '01'])
         self.assertTrue(all('DELETE' not in sql.upper() for sql in sqls))
         updates = [call[0] for call in mock_cursor.execute.call_args_list if 'UPDATE ControlMesas' in call[0][0]]
         self.assertEqual(len(updates), 2)
@@ -162,6 +163,45 @@ class ControlMesasServicesTests(SimpleTestCase):
         self.assertIn('cm.Status = 1', sql_bloqueos)
         self.assertEqual(mesas[0]['bloqueada'], True)
         self.assertEqual(mesas[0]['usuarioBloqueo'], 'GARZON X')
+
+    @patch('POS.services.mesas.transaction.atomic', side_effect=lambda: nullcontext())
+    @patch('POS.services.mesas.comandar_ticket')
+    @patch('POS.services.mesas.connection')
+    def test_sql_params_compatible_con_formateo_mssql_debug(
+        self, mock_conn, mock_comandar, mock_atomic
+    ):
+        """Regresión mssql-django (DEBUG=True): ningún SQL debe fallar en `sql % tuple(params)`."""
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+        # 1. liberar_bloqueos_web_expirados con filtro de punto y mesa expirada
+        mock_cursor.fetchall.return_value = [('01   ', '5   ', 'WEB_EXPIRADA0001    ')]
+        mock_cursor.fetchone.side_effect = [
+            ('WEB_EXPIRADA0001    ',),
+            ('0000501',),
+            (1,),
+        ]
+        services.liberar_bloqueos_web_expirados(punto='01')
+
+        # 2. liberar_bloqueos_web_expirados sin filtros
+        mock_cursor.fetchall.return_value = []
+        services.liberar_bloqueos_web_expirados()
+
+        # 3. getEstadoMesas ejecutando también liberar_bloqueos_web_expirados real
+        mock_cursor.fetchall.side_effect = [
+            [],              # liberar_bloqueos_web_expirados
+            [('1   ',)],     # Mesas
+            [],              # CtasMesas
+            [],              # ControlMesas
+        ]
+        services.getEstadoMesas('01')
+
+        self.assertGreaterEqual(mock_cursor.execute.call_count, 5)
+        for call in mock_cursor.execute.call_args_list:
+            sql, params = call[0][0], call[0][1]
+            # Simula mssql/operations.py::last_executed_query bajo DEBUG=True
+            formateado = sql % tuple(params)
+            self.assertIsInstance(formateado, str)
 
 
 @override_settings(SESSION_ENGINE='django.contrib.sessions.backends.cache')

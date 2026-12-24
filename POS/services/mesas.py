@@ -40,8 +40,8 @@ def liberar_bloqueos_web_expirados(punto=None, numero_mesa=None):
     Nunca modifica ni libera registros cuyo `Pc` no comience con `WEB_` (VB6).
     Nunca ejecuta `DELETE` sobre `ControlMesas`.
     """
-    condiciones = ["Status = 1", "Pc LIKE 'WEB_%'"]
-    params = []
+    condiciones = ["Status = 1", "LTRIM(RTRIM(Pc)) LIKE %s"]
+    params = ['WEB[_]%']
     if punto is not None:
         condiciones.append("PVenta = %s")
         params.append(str(punto).strip())
