@@ -46,6 +46,11 @@ class HealthEndpointTests(SimpleTestCase):
     def test_health_allows_head(self, mock_db):
         self.assertEqual(self.client.head('/health/').status_code, 200)
 
+    def test_favicon_redirects_to_static_icon(self):
+        response = self.client.get('/favicon.ico')
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response['Location'], '/static/merquenpos.ico')
+
 
 class DeployAndDocsStructureTests(SimpleTestCase):
     def test_deploy_templates_and_docs_exist(self):
