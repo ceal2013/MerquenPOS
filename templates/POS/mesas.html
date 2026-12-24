@@ -11,6 +11,7 @@
 {% block body_attrs %} data-api-mesas-base="/pos/api/mesas/"
       data-api-verificar-base="/pos/api/mesa/verificar/"
       data-api-anular-mesa="{% url 'api_anular_mesa' %}"
+      data-api-retomar-mesa="{% url 'api_retomar_mesa' %}"
       data-mesa-abrir-base="/pos/mesa/"{% endblock %}
 
 {% block content %}
@@ -44,7 +45,7 @@
             <div class="alert alert-danger">{{ error }}</div>
         {% else %}
             
-            <ul class="nav nav-tabs justify-content-center" id="puntosVentaTab" role="tablist">
+            <ul class="nav nav-tabs" id="puntosVentaTab" role="tablist">
                 {% for punto in puntos_con_mesas %}
                     <li class="nav-item" role="presentation">
                         <button class="nav-link {% if forloop.first %}active{% endif %}" 
@@ -73,6 +74,7 @@
                                              data-punto="{{ punto.codigo }}"
                                              data-numero="{{ mesa.numero }}"
                                              data-bloqueada="{{ mesa.bloqueada|yesno:'true,false' }}"
+                                             data-puede-retomar="{{ mesa.puedeRetomar|yesno:'true,false' }}"
                                              data-usuario-bloqueo="{{ mesa.usuarioBloqueo }}"
                                              data-estado="{{ mesa.estado }}">
                                             
@@ -184,6 +186,30 @@
         </div>
     </div>
 
+
+    <div class="modal fade" id="modalRetomarMesa" tabindex="-1" data-bs-backdrop="static" aria-labelledby="modalRetomarMesaLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-sm">
+            <div class="modal-content bg-white border-0 shadow-lg" style="border-radius: 20px;">
+                <div class="modal-body p-4 text-center">
+                    <div class="mb-3">
+                        <i class="fa-solid fa-rotate-right text-primary" style="font-size: 3.2rem;"></i>
+                    </div>
+                    <h4 class="fw-bold text-dark mb-3" id="modalRetomarMesaLabel">Retomar mesa</h4>
+                    <p class="text-secondary mb-4" id="lbl-mesa-retomar-texto">
+                        Tienes la Mesa <strong id="lbl-mesa-retomar"></strong> abierta en otra sesión o dispositivo. ¿Deseas retomarla aquí? La sesión anterior perderá el control de esta mesa.
+                    </p>
+                    <div class="d-grid gap-3">
+                        <button type="button" id="btn-confirmar-retomar-mesa" class="btn btn-primary btn-lg fw-bold btn-modal-tactil">
+                            <i class="fa-solid fa-arrow-right-to-bracket me-2"></i>Retomar mesa
+                        </button>
+                        <button type="button" id="btn-cancelar-retomar-mesa" class="btn btn-outline-secondary fw-bold btn-modal-tactil" data-bs-dismiss="modal">
+                            Cancelar
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
 
     {% if messages %}
         <div id="server-messages" class="d-none" aria-hidden="true">

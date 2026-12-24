@@ -162,8 +162,72 @@ class ControlMesasServicesTests(SimpleTestCase):
         mock_exp.assert_called_once_with(punto='01')
         sql_bloqueos = mock_cursor.execute.call_args_list[2][0][0]
         self.assertIn('cm.Status = 1', sql_bloqueos)
+        self.assertIn('cm.Pc', sql_bloqueos)
         self.assertEqual(mesas[0]['bloqueada'], True)
         self.assertEqual(mesas[0]['usuarioBloqueo'], 'GARZON X')
+        self.assertEqual(mesas[0]['puedeRetomar'], False)
+
+    @patch('POS.services.mesas.liberar_bloqueos_web_expirados', return_value=0)
+    @patch('POS.services.mesas.connection')
+    def test_get_estado_mesas_calcula_puede_retomar_solo_propio_web(self, mock_conn, mock_exp):
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+        mock_cursor.fetchall.side_effect = [
+            [('1   ',), ('2   ',), ('3   ',)],
+            [],
+            [
+                ('1   ', 'GARZON A  ', '10   ', 'WEB_AND_45_A1B2     '),
+                ('2   ', 'GARZON B  ', '20   ', 'WEB_IOS_88_C3D4     '),
+                ('3   ', 'GARZON A  ', '10   ', 'CAJA_SALON          '),
+            ],
+        ]
+
+        mesas = services.getEstadoMesas('01', usuario_actual_id=10)
+        por_num = {m['numero']: m for m in mesas}
+        self.assertTrue(por_num['1']['puedeRetomar'])
+        self.assertFalse(por_num['2']['puedeRetomar'])
+        self.assertFalse(por_num['3']['puedeRetomar'])
+
+    @override_settings(MESA_LOCK_TTL=330)
+    @patch('POS.services.mesas.liberar_bloqueos_web_expirados', return_value=0)
+    @patch('POS.services.mesas.connection')
+    def test_retomar_bloqueo_mesa_permite_propio_web_y_rechaza_ajeno_o_vb6(
+        self, mock_conn, mock_exp
+    ):
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+        # 1. Bloqueo propio WEB_ -> reasigna Pc y heartbeat, invalidando la sesión anterior
+        cache.set('mesa_lock_hb:01:5', 'WEB_VIEJO0000001', timeout=330)
+        mock_cursor.fetchone.return_value = (1, 'WEB_VIEJO0000001    ', '10   ', 'GARZON A')
+        res_ok = services.retomar_bloqueo_mesa.__wrapped__('01', '5', 10, 'WEB_NUEVO0000002')
+        self.assertEqual(res_ok, {'ok': True, 'retomada': True})
+        update_sql, update_params = mock_cursor.execute.call_args_list[-1][0]
+        self.assertIn('UPDATE ControlMesas', update_sql)
+        self.assertNotIn('DELETE', update_sql.upper())
+        self.assertEqual(update_params, ['10', 'WEB_NUEVO0000002', '01', '5'])
+        self.assertEqual(cache.get('mesa_lock_hb:01:5'), 'WEB_NUEVO0000002')
+
+        # Sesión vieja ya no conserva el bloqueo
+        mock_cursor.reset_mock()
+        mock_cursor.fetchone.return_value = ('WEB_NUEVO0000002    ',)
+        self.assertFalse(services.renovar_bloqueo_mesa('01', '5', 'WEB_VIEJO0000001'))
+        mock_cursor.fetchone.return_value = (1, 'WEB_NUEVO0000002    ')
+        self.assertFalse(services.verificar_bloqueo_activo_mesa('01', '5', 'WEB_VIEJO0000001'))
+
+        # 2. Bloqueo WEB_ de otro usuario -> rechazado
+        mock_cursor.reset_mock()
+        mock_cursor.fetchone.return_value = (1, 'WEB_OTRO00000009    ', '20   ', 'GARZON B')
+        res_ajeno = services.retomar_bloqueo_mesa.__wrapped__('01', '5', 10, 'WEB_NUEVO0000002')
+        self.assertEqual(res_ajeno, {'ok': False, 'usuario_bloqueo': 'GARZON B', 'es_web': True})
+        self.assertEqual(mock_cursor.execute.call_count, 1)
+
+        # 3. Bloqueo VB6 del MISMO usuario -> rechazado estrictamente
+        mock_cursor.reset_mock()
+        mock_cursor.fetchone.return_value = (1, 'CAJA01              ', '10   ', 'GARZON A')
+        res_vb6 = services.retomar_bloqueo_mesa.__wrapped__('01', '5', 10, 'WEB_NUEVO0000002')
+        self.assertEqual(res_vb6, {'ok': False, 'usuario_bloqueo': 'GARZON A', 'es_web': False})
+        self.assertEqual(mock_cursor.execute.call_count, 1)
 
     @patch('POS.services.mesas.transaction.atomic', side_effect=lambda: nullcontext())
     @patch('POS.services.mesas.comandar_ticket')
@@ -244,6 +308,22 @@ class ControlMesasViewsTests(SimpleTestCase):
         mock_liberar.assert_called_once_with(pc_id)
         self.assertNotIn('web_pc_id', self.client.session)
 
+    @patch('MerquenPOS.views.services.obtener_nombre_local', return_value='Merquen Test')
+    @patch('MerquenPOS.views.services.verificar_login', return_value={
+        'id': 20, 'nombre': 'OTRO GARZON', 'cargo': 'G', 'es_admin': 'N', 'es_supervisor': 'N'
+    })
+    @patch('MerquenPOS.views.services.liberar_bloqueos_sesion')
+    def test_login_sobre_sesion_previa_libera_bloqueos_anteriores(
+        self, mock_liberar, mock_login, mock_local
+    ):
+        self._login_session('WEB_WIN_10_AAAA')
+        resp = self.client.post(reverse('login'), {'usuario': 'OTRO GARZON', 'password': 'ok'})
+        self.assertRedirects(resp, reverse('seleccion_mesas'), fetch_redirect_response=False)
+        mock_liberar.assert_called_once_with('WEB_WIN_10_AAAA')
+        nuevo_pc_id = self.client.session.get('web_pc_id', '')
+        self.assertTrue(nuevo_pc_id.startswith('WEB_'))
+        self.assertNotEqual(nuevo_pc_id, 'WEB_WIN_10_AAAA')
+
     @patch('POS.views.services.liberar_bloqueos_sesion')
     @patch('POS.views.services.obtener_turno_activo', return_value={'fecha': '17/11/2026', 'turno_texto': 'DIA'})
     @patch('POS.views.services.getEstadoMesas', return_value=[])
@@ -275,14 +355,88 @@ class ControlMesasViewsTests(SimpleTestCase):
         mock_adq.assert_called_once_with('01', '5', 10, 'WEB_112233445566')
 
     @patch('POS.views.services.verificar_estado_ocupacion', return_value={
-        'folio': '1001', 'vacia': False, 'bloqueada': True, 'usuario_bloqueo': 'PEDRO'
+        'folio': '1001', 'vacia': False, 'bloqueada': True, 'usuario_bloqueo': 'PEDRO', 'puede_retomar': False
     })
     def test_api_verificar_mesa_vacia_informa_bloqueo(self, mock_estado):
         self._login_session('WEB_112233445566')
         resp = self.client.get(reverse('api_verificar_mesa_vacia', args=['01', '5']))
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {'bloqueada': True, 'usuario_bloqueo': 'PEDRO'})
-        mock_estado.assert_called_once_with('01', '5', pc_id='WEB_112233445566')
+        self.assertEqual(
+            resp.json(),
+            {'bloqueada': True, 'usuario_bloqueo': 'PEDRO', 'puede_retomar': False},
+        )
+        mock_estado.assert_called_once_with('01', '5', pc_id='WEB_112233445566', usuario_actual_id=10)
+
+        mock_estado.return_value = {
+            'folio': '1001', 'vacia': False, 'bloqueada': True, 'usuario_bloqueo': 'GARZON PRUEBA', 'puede_retomar': True
+        }
+        resp_propio = self.client.get(reverse('api_verificar_mesa_vacia', args=['01', '5']))
+        self.assertEqual(resp_propio.status_code, 200)
+        self.assertEqual(
+            resp_propio.json(),
+            {'bloqueada': True, 'usuario_bloqueo': 'GARZON PRUEBA', 'puede_retomar': True},
+        )
+
+    @patch('POS.views.services.validar_acceso_folio', return_value={'punto': '01', 'mesa': '5', 'garzon': '01'})
+    @patch('POS.views.services.verificar_estado_ocupacion')
+    @patch('POS.views.services.retomar_bloqueo_mesa')
+    def test_api_retomar_mesa_ok_y_rechazos_409(self, mock_retomar, mock_estado, mock_acceso):
+        self._login_session('WEB_NUEVO1111111')
+
+        # 1. Otro usuario o VB6 -> 409
+        mock_retomar.return_value = {'ok': False, 'usuario_bloqueo': 'OTRO', 'es_web': False}
+        resp_409 = self.client.post(
+            reverse('api_retomar_mesa'),
+            data=json.dumps({'punto': '01', 'mesa': '5'}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp_409.status_code, 409)
+        self.assertEqual(resp_409.json()['status'], 'locked')
+        mock_retomar.assert_called_with('01', '5', 10, 'WEB_NUEVO1111111')
+
+        # 2. Mesa propia retomada con consumos -> 200 con url_comanda
+        mock_retomar.return_value = {'ok': True, 'retomada': True}
+        mock_estado.return_value = {'folio': '1001', 'vacia': False, 'bloqueada': False, 'usuario_bloqueo': '', 'puede_retomar': False}
+        resp_ocup = self.client.post(
+            reverse('api_retomar_mesa'),
+            data=json.dumps({'punto': '01', 'mesa': '5'}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp_ocup.status_code, 200)
+        self.assertEqual(resp_ocup.json(), {
+            'status': 'ok',
+            'libre': False,
+            'vacia': False,
+            'folio': '1001',
+            'url_comanda': reverse('comanda', args=['01', '5', '1001']),
+        })
+
+        # 3. Mesa retomada vacía sin consumos -> vacia=True
+        mock_estado.return_value = {'folio': '1001', 'vacia': True, 'bloqueada': False, 'usuario_bloqueo': '', 'puede_retomar': False}
+        resp_vacia = self.client.post(
+            reverse('api_retomar_mesa'),
+            data=json.dumps({'punto': '01', 'mesa': '5'}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp_vacia.status_code, 200)
+        self.assertTrue(resp_vacia.json()['vacia'])
+        self.assertFalse(resp_vacia.json()['libre'])
+
+        # 4. Mesa retomada libre (sin folio activo) -> libre=True
+        mock_estado.return_value = None
+        resp_libre = self.client.post(
+            reverse('api_retomar_mesa'),
+            data=json.dumps({'punto': '01', 'mesa': '5'}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp_libre.status_code, 200)
+        self.assertEqual(resp_libre.json(), {
+            'status': 'ok',
+            'libre': True,
+            'vacia': True,
+            'folio': None,
+            'url_comanda': None,
+        })
 
     @patch('POS.views.services.renovar_bloqueo_mesa')
     def test_api_heartbeat_mesa_200_y_409(self, mock_renovar):

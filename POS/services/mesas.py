@@ -34,6 +34,18 @@ def _parse_control_status(valor):
         return 1 if texto == '1' else 0
 
 
+def _es_bloqueo_retomable(pc_bd, usuario_bd, usuario_actual_id):
+    """Retorna True solo si el bloqueo es web (`WEB_*`) y pertenece al usuario actual."""
+    if usuario_actual_id is None:
+        return False
+    u_actual = str(usuario_actual_id).strip()
+    if not u_actual:
+        return False
+    pc_limpio = str(pc_bd or '').strip()
+    u_bd = str(usuario_bd if usuario_bd is not None else '').strip()
+    return bool(pc_limpio.startswith('WEB_') and u_bd == u_actual)
+
+
 def liberar_bloqueos_web_expirados(punto=None, numero_mesa=None):
     """Libera bloqueos `WEB_*` vencidos en caché, comandando pendientes si existen.
 
@@ -165,6 +177,74 @@ def adquirir_bloqueo_mesa(punto, numero_mesa, usuario_id, pc_id):
             """, [u_clean, pc_clean, p_clean, m_clean])
             cache.set(key, pc_clean, timeout=_get_mesa_lock_ttl())
             return {'ok': True}
+
+        nombre_usuario = (
+            str(fila[3] or '').strip()
+            or str(fila[2] or '').strip()
+            or 'otro usuario'
+        )
+        return {
+            'ok': False,
+            'usuario_bloqueo': nombre_usuario,
+            'es_web': pc_actual.startswith('WEB_'),
+        }
+
+
+@transaction.atomic
+def retomar_bloqueo_mesa(punto, numero_mesa, usuario_id, nuevo_pc_id):
+    """Retoma un bloqueo `WEB_*` propio o adquiere la mesa si está libre.
+
+    Nunca permite retomar bloqueos de otro usuario ni de estaciones VB6 (`Pc`
+    sin prefijo `WEB_`). Nunca ejecuta `DELETE` sobre `ControlMesas`.
+    """
+    p_clean = str(punto or '').strip()[:5]
+    m_clean = str(numero_mesa or '').strip()[:4]
+    u_clean = str(usuario_id if usuario_id is not None else '').strip()[:5]
+    pc_clean = str(nuevo_pc_id or '').strip()[:20]
+
+    if not p_clean or not m_clean or not u_clean or not pc_clean.startswith('WEB_'):
+        raise ValueError("Punto, mesa, usuario e identificador WEB_ son obligatorios.")
+
+    liberar_bloqueos_web_expirados(punto=p_clean, numero_mesa=m_clean)
+
+    key = _mesa_lock_cache_key(p_clean, m_clean)
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT TOP 1 cm.Status, cm.Pc, cm.Usuario, u.Nombre
+            FROM ControlMesas cm WITH (UPDLOCK, HOLDLOCK)
+            LEFT JOIN Usuarios u ON cm.Usuario = u.Id
+            WHERE cm.PVenta = %s AND cm.NumMesa = %s
+        """, [p_clean, m_clean])
+        fila = cursor.fetchone()
+
+        if not fila:
+            cursor.execute("""
+                INSERT INTO ControlMesas (PVenta, NumMesa, Pc, Usuario, Status)
+                VALUES (%s, %s, %s, %s, 1)
+            """, [p_clean, m_clean, pc_clean, u_clean])
+            cache.set(key, pc_clean, timeout=_get_mesa_lock_ttl())
+            return {'ok': True, 'retomada': False}
+
+        status_int = _parse_control_status(fila[0])
+        pc_actual = str(fila[1] or '').strip()
+
+        if status_int == 0:
+            cursor.execute("""
+                UPDATE ControlMesas
+                SET Status = 1, Usuario = %s, Pc = %s
+                WHERE PVenta = %s AND NumMesa = %s
+            """, [u_clean, pc_clean, p_clean, m_clean])
+            cache.set(key, pc_clean, timeout=_get_mesa_lock_ttl())
+            return {'ok': True, 'retomada': False}
+
+        if pc_actual == pc_clean or _es_bloqueo_retomable(pc_actual, fila[2], u_clean):
+            cursor.execute("""
+                UPDATE ControlMesas
+                SET Status = 1, Usuario = %s, Pc = %s
+                WHERE PVenta = %s AND NumMesa = %s
+            """, [u_clean, pc_clean, p_clean, m_clean])
+            cache.set(key, pc_clean, timeout=_get_mesa_lock_ttl())
+            return {'ok': True, 'retomada': True}
 
         nombre_usuario = (
             str(fila[3] or '').strip()
@@ -322,7 +402,7 @@ def get_punto_nombre(codigo_punto):
         return fila[0].strip() if fila else "Punto Desconocido"
 
 
-def getEstadoMesas(codigoPunto):
+def getEstadoMesas(codigoPunto, usuario_actual_id=None):
     """Obtiene el estado consolidado de todas las mesas de un punto de venta.
     
     Refactorizado para usar múltiples consultas simples en lugar de un JOIN complejo,
@@ -330,6 +410,8 @@ def getEstadoMesas(codigoPunto):
 
     Args:
         codigoPunto (str): El código del punto de venta a consultar.
+        usuario_actual_id (int | str | None): ID del usuario autenticado para calcular
+                                              si puede retomar un bloqueo propio `WEB_*`.
 
     Returns:
         list[dict]: Una lista de diccionarios, cada uno representando el estado
@@ -344,8 +426,8 @@ def getEstadoMesas(codigoPunto):
         mesas_dict = {
             fila[0].strip(): {
                 'numero': fila[0].strip(), 'estado': 'libre', 'total': 0,
-                'bloqueada': False, 'usuarioBloqueo': '', 'nombreGarzon': '', 'cubiertos': 0,
-                'fecha': '', 'hora': '',
+                'bloqueada': False, 'usuarioBloqueo': '', 'puedeRetomar': False,
+                'nombreGarzon': '', 'cubiertos': 0, 'fecha': '', 'hora': '',
             } for fila in cursor.fetchall()
         }
 
@@ -392,7 +474,7 @@ def getEstadoMesas(codigoPunto):
         # 3. Obtener las mesas bloqueadas desde ControlMesas.
         sql_bloqueos = """
             SELECT 
-                cm.NumMesa, u.Nombre AS UsuarioBloqueo, cm.Usuario
+                cm.NumMesa, u.Nombre AS UsuarioBloqueo, cm.Usuario, cm.Pc
             FROM ControlMesas cm
             LEFT JOIN Usuarios u ON cm.Usuario = u.Id
             WHERE cm.PVenta = %s AND cm.Status = 1
@@ -402,10 +484,15 @@ def getEstadoMesas(codigoPunto):
             mesa_num = fila[0].strip()
             if mesa_num in mesas_dict:
                 nombre_bloq = fila[1].strip() if fila[1] else ''
-                if not nombre_bloq and len(fila) > 2 and fila[2]:
-                    nombre_bloq = str(fila[2]).strip()
+                usuario_bloq_id = fila[2] if len(fila) > 2 else None
+                pc_bloq = fila[3] if len(fila) > 3 else ''
+                if not nombre_bloq and usuario_bloq_id:
+                    nombre_bloq = str(usuario_bloq_id).strip()
                 mesas_dict[mesa_num]['bloqueada'] = True
                 mesas_dict[mesa_num]['usuarioBloqueo'] = nombre_bloq
+                mesas_dict[mesa_num]['puedeRetomar'] = _es_bloqueo_retomable(
+                    pc_bloq, usuario_bloq_id, usuario_actual_id
+                )
 
         return list(mesas_dict.values())
 
@@ -716,7 +803,7 @@ def actualizar_cubiertos_cuenta(folio, cantidad):
         cursor.execute(sql, [cantidad_int, folio])
 
 
-def verificar_estado_ocupacion(punto, numero, pc_id=None):
+def verificar_estado_ocupacion(punto, numero, pc_id=None, usuario_actual_id=None):
     """Verifica bloqueo activo y si una mesa activa está vacía (sin consumos).
 
     Primero expira bloqueos `WEB_*` vencidos. Luego comprueba si la mesa está
@@ -727,10 +814,12 @@ def verificar_estado_ocupacion(punto, numero, pc_id=None):
         punto (str): El código del punto de venta.
         numero (str): El número de la mesa.
         pc_id (str | None): Identificador `web_pc_id` de la sesión actual.
+        usuario_actual_id (int | str | None): ID del usuario autenticado para evaluar
+                                              si puede retomar un bloqueo propio `WEB_*`.
 
     Returns:
-        dict | None: Diccionario con 'folio', 'vacia', 'bloqueada' y 'usuario_bloqueo',
-                     o None si la mesa no tiene cuenta ni bloqueo activo.
+        dict | None: Diccionario con 'folio', 'vacia', 'bloqueada', 'usuario_bloqueo'
+                     y 'puede_retomar', o None si la mesa no tiene cuenta ni bloqueo activo.
     """
     liberar_bloqueos_web_expirados(punto=punto, numero_mesa=numero)
 
@@ -761,6 +850,7 @@ def verificar_estado_ocupacion(punto, numero, pc_id=None):
                     'vacia': False,
                     'bloqueada': True,
                     'usuario_bloqueo': nombre_bloq,
+                    'puede_retomar': _es_bloqueo_retomable(pc_bd, fila_bloq[2], usuario_actual_id),
                 }
 
         if not fila_folio:
@@ -774,6 +864,7 @@ def verificar_estado_ocupacion(punto, numero, pc_id=None):
             'vacia': not tiene_productos,
             'bloqueada': False,
             'usuario_bloqueo': '',
+            'puede_retomar': False,
         }
 
 

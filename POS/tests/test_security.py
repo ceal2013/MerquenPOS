@@ -172,6 +172,7 @@ class SecurityViewsTests(SimpleTestCase):
             'api_actualizar_nota',
             'api_heartbeat_mesa',
             'api_cerrar_mesa',
+            'api_retomar_mesa',
         ]
         for name in post_endpoints:
             response = self.client.get(reverse(name))
@@ -205,6 +206,7 @@ class SecurityViewsTests(SimpleTestCase):
             ('api_agregar_opciones_menu', {'folio': '1001', 'punto': '01'}),
             ('api_heartbeat_mesa', {'punto': '01'}),
             ('api_cerrar_mesa', {}),
+            ('api_retomar_mesa', {'punto': '01'}),
         ]
         for name, payload in missing_cases:
             response = self.client.post(

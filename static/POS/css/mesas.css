@@ -34,12 +34,13 @@ body {
 .info-turno i { color: var(--color-primario); }
 
 /* --- PESTAÑAS (PUNTOS DE VENTA) --- */
-.nav-tabs { border-bottom: 2px solid #e2e8f0; margin-bottom: 15px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+.nav-tabs { border-bottom: 2px solid #e2e8f0; margin-bottom: 15px; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+.nav-tabs .nav-item:first-child { margin-left: auto; }
+.nav-tabs .nav-item:last-child { margin-right: auto; }
 .nav-tabs .nav-link { color: #64748b; font-weight: 600; font-size: 1rem; border: none; padding: 12px 20px; border-bottom: 3px solid transparent; white-space: nowrap; touch-action: manipulation; user-select: none; -webkit-tap-highlight-color: transparent; }
 .nav-tabs .nav-link.active { color: var(--color-primario); background-color: transparent; border-bottom: 3px solid var(--color-primario); }
 
 @media (max-width: 767.98px) {
-    .nav-tabs { justify-content: flex-start !important; }
     .info-turno { font-size: 0.9rem; padding: 5px 10px; }
 }
 
@@ -93,4 +94,5 @@ body {
 .tecla-borrar { color: #ef4444; }
 .tecla-aceptar { background-color: #10b981; color: white; border: none; }
 .tecla-aceptar:active { background-color: #059669; }
+.btn-modal-tactil { min-height: 48px; touch-action: manipulation; user-select: none; -webkit-tap-highlight-color: transparent; }
 .toast-container .toast { pointer-events: auto; }

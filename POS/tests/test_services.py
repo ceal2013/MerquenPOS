@@ -127,7 +127,7 @@ class SecurityServicesTests(SimpleTestCase):
         self.assertEqual(meta_owner, {'punto': '01', 'mesa': '5', 'garzon': '01'})
 
     def test_services_package_reexports_all_public_functions(self):
-        self.assertEqual(len(services.__all__), 43)
+        self.assertEqual(len(services.__all__), 44)
         for name in services.__all__:
             self.assertTrue(hasattr(services, name), msg=f"Falta re-exportar {name} en POS.services")
             self.assertTrue(callable(getattr(services, name)), msg=f"{name} debe ser invocable")
