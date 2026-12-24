@@ -15,9 +15,9 @@ Guía concisa y obligatoria para cualquier desarrollador o agente. El detalle se
 
 ## 2. Estructura y Ediciones Quirúrgicas
 
-Directorios clave: `MerquenPOS/` (settings, urls, login, `/health/`), `POS/` (`services.py` única capa SQL, `views.py`, `urls.py`, `tests.py`), `templates/` (`base.html` + `login.html` + `POS/mesas.html` + `POS/comanda.html`), `static/` (`POS/`, `vendor/` offline), `deploy/` (plantillas IIS), `docs/`. Árbol completo en `docs/arquitectura.md`.
+Directorios clave: `MerquenPOS/` (settings, urls, login, `/health/`), `POS/` (`services/` única capa SQL, `views.py`, `urls.py`, `tests/`), `templates/` (`base.html` + `login.html` + `POS/mesas.html` + `POS/comanda.html`), `static/` (`POS/js/`: `common.js`, `mesas.js`, `comanda_*.js`; `POS/css/`; `vendor/` offline), `deploy/` (plantillas IIS), `docs/`. Árbol completo en `docs/arquitectura.md`.
 
-**Norma obligatoria:** en `POS/services.py`, `POS/views.py`, `templates/POS/comanda.html` y `templates/POS/mesas.html` hacer cambios **acotados y quirúrgicos** solo sobre lo relacionado con la tarea. Nunca reescribir archivos completos, reformatear líneas ajenas ni alterar lógica no solicitada.
+**Norma obligatoria:** en `POS/services/`, `POS/views.py`, `static/POS/js/`, `templates/POS/comanda.html` y `templates/POS/mesas.html` hacer cambios **acotados y quirúrgicos** solo sobre lo relacionado con la tarea. Nunca reescribir archivos completos, reformatear líneas ajenas ni alterar lógica no solicitada.
 
 ## 3. Stack y Configuración Multi-Hotel
 
@@ -31,7 +31,7 @@ Directorios clave: `MerquenPOS/` (settings, urls, login, `/health/`), `POS/` (`s
 ## 4. Base de Datos Legacy (CRÍTICO)
 
 1. **Sin ORM para tablas legacy:** `POS/models.py` vacío. **Prohibido** crear modelos administrados, `makemigrations` o `migrate` que alteren tablas compartidas con VB6. `/admin/` permanece deshabilitado.
-2. **SQL crudo solo en `POS/services.py`** con `connection.cursor()`. Prohibido SQL en `views.py` u otros módulos.
+2. **SQL crudo solo en `POS/services/`** con `connection.cursor()`. Prohibido SQL en `views.py` u otros módulos.
 3. **100 % parametrizado** con `%s`. Prohibido concatenar entradas de usuario en SQL (única excepción: nombre de tabla desde la whitelist interna `destinos_impresion` y placeholders `%s` dinámicos para `IN`).
 4. **Campos `CHAR` legacy:** limpiar siempre con `.strip()` o `LTRIM(RTRIM(...))`.
 5. **`@transaction.atomic`** en escrituras múltiples y reserva de correlativos (`generar_nuevo_folio`, `crear_nueva_cuenta`, `crear_cuenta_extra`, `agregar_producto_consumo`, `agregar_opciones_a_menu_existente`, `comandar_ticket`).
@@ -55,7 +55,7 @@ Directorios clave: `MerquenPOS/` (settings, urls, login, `/health/`), `POS/` (`s
 ## 6. Pruebas y Calidad
 
 - Comando oficial: `python manage.py test` (Windows: `.\venv\Scripts\python.exe manage.py test`). Pruebas con `SimpleTestCase` y mocks, sin SQL Server real.
-- Ejecutarlo antes de cerrar cualquier cambio; agregar/actualizar pruebas al modificar `POS/services.py`, `POS/views.py` o `MerquenPOS/views.py`.
+- Ejecutarlo antes de cerrar cualquier cambio; agregar/actualizar pruebas al modificar `POS/services/`, `POS/views.py` o `MerquenPOS/views.py`.
 - Comentarios solo técnicos y concisos; prohibido código muerto comentado o comentarios conversacionales.
 - Mantener sincronizados `requirements.txt`, `README.md`, `.env.example` y `docs/` cuando cambien dependencias, variables o pasos de instalación.
 

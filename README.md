@@ -36,11 +36,11 @@ Sistema de Punto de Venta (POS) diseñado para la gestión eficiente de restaura
 MerquenPOS/
 ├── MerquenPOS/          # Configuración principal del proyecto Django (settings, urls, auth views)
 ├── POS/                 # Aplicación principal del Punto de Venta
-│   ├── services.py      # Lógica de negocio y consultas SQL Server parametrizadas
+│   ├── services/        # Lógica de negocio y consultas SQL Server parametrizadas por dominio
 │   ├── views.py         # Vistas y endpoints API JSON para mesas, tickets y menús
 │   ├── urls.py          # Rutas del módulo POS
-│   └── tests.py         # Suite de pruebas unitarias y de seguridad
-├── static/              # Recursos estáticos locales (logos, POS CSS/JS y vendor Bootstrap/Font Awesome)
+│   └── tests/           # Suite modular de pruebas unitarias, seguridad, caché y UI
+├── static/              # Recursos estáticos locales (logos, POS CSS/JS modular y vendor Bootstrap/Font Awesome)
 ├── deploy/              # Plantillas IIS versionadas (web.config.example, staticfiles_web.config.example)
 ├── docs/                # arquitectura.md y despliegue_iis.md
 ├── templates/           # Plantillas HTML responsivas
