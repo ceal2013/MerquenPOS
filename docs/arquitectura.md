@@ -24,13 +24,13 @@ MerquenPOS/
 │   └── asgi.py                   # Punto de entrada ASGI generado por Django
 ├── POS/                          # Aplicación principal del Punto de Venta
 │   ├── services/                 # Única capa de SQL Server, dividida por dominio
-│   │   ├── __init__.py           # Re-exporta las 37 funciones públicas (__all__)
+│   │   ├── __init__.py           # Re-exporta las 43 funciones públicas (__all__)
 │   │   ├── auth.py               # Login, usuarios, turno activo, garzón, healthcheck
-│   │   ├── mesas.py              # Puntos de venta, plano de mesas, cuentas y validación folio
+│   │   ├── mesas.py              # Puntos de venta, plano de mesas, cuentas y bloqueo ControlMesas
 │   │   ├── catalogo.py           # Familias, grupos, productos, tarifas, variedades, menús y caché
 │   │   ├── comandas.py           # Consumos, menús armables, notas, subcuentas y traspasos
 │   │   └── impresion.py          # comandar_ticket y despacho a áreas de preparación
-│   ├── views.py                  # (~457 líneas) 3 vistas HTML y 17 endpoints AJAX JSON
+│   ├── views.py                  # 3 vistas HTML y 19 endpoints AJAX JSON
 │   ├── urls.py                   # Definición de rutas bajo /pos/
 │   ├── tests/                    # Suite unitaria modular (SimpleTestCase + mocks)
 │   │   ├── __init__.py
@@ -62,7 +62,7 @@ MerquenPOS/
 ```
 
 ### Notas estructurales verificadas
-- `POS/services/` está organizado en 5 módulos de dominio: `auth.py` (configuración global, login, turno y healthcheck), `mesas.py` (plano de mesas, cuentas y validación de folios), `catalogo.py` (catálogo dinámico, tarifas, variedades, menús y caché), `comandas.py` (consumos, notas, subcuentas y traspasos) e `impresion.py` (despacho a cocina/bar/etc.). `POS/services/__init__.py` re-exporta explícitamente las 37 funciones públicas en `__all__`.
+- `POS/services/` está organizado en 5 módulos de dominio: `auth.py` (configuración global, login, turno y healthcheck), `mesas.py` (plano de mesas, cuentas, validación de folios y concurrencia `ControlMesas`), `catalogo.py` (catálogo dinámico, tarifas, variedades, menús y caché), `comandas.py` (consumos, notas, subcuentas y traspasos) e `impresion.py` (despacho a cocina/bar/etc.). `POS/services/__init__.py` re-exporta explícitamente las 43 funciones públicas en `__all__`.
 - En el frontend, `static/POS/js/common.js` centraliza `getCookie`, `mostrarToast` y `parseJsonResponse` bajo `window.MerquenPOS`. La pantalla de comanda carga en orden determinista `common.js`, `comanda_state.js`, `comanda_catalogo.js`, `comanda_menu.js` y `comanda_ticket.js` compartiendo estado bajo `window.MerquenPOS.comanda` (sin bundlers ni ES Modules).
 - `POS/views.py` mantiene en `abrir_mesa_view` referencias GET a `POS/confirmar_anulacion.html` y `POS/cubiertos.html`, plantillas que no existen en `templates/POS/` porque la operación actual desde `templates/POS/mesas.html` resuelve apertura de cubiertos y anulación de mesas vacías mediante modales Bootstrap y endpoints AJAX.
 - `STATIC_ROOT` apunta a `BASE_DIR / 'staticfiles'` (generado en servidor mediante `collectstatic`).
@@ -102,7 +102,7 @@ Los siguientes archivos y paquetes concentran la mayor parte de la lógica y la 
 | **Control operativo** | `Turno` | `FechaProceso`, `Turno` (`'1'`, `'2'`, `'3'`) | Fecha contable y turno activo (`1: Desayuno`, `2: Almuerzo`, `3: Cena`). **Usar siempre `FechaProceso`, nunca la fecha del SO.** |
 | **Control operativo** | `Puntos` | `Codigo`, `Nombre` | Puntos de venta / sectores (Salón, Terraza, Bar, etc.). |
 | **Control operativo** | `Mesas` | `Punto`, `Mesa` | Catálogo de mesas por punto de venta (ordenadas por `LEN(Mesa), Mesa`). |
-| **Control operativo** | `ControlMesas` | `PVenta`, `NumMesa`, `Usuario`, `Status` | Bloqueo de concurrencia (`Status = '1'` indica mesa en uso por otro usuario/VB6). |
+| **Control operativo** | `ControlMesas` | `PVenta` (`char(5)`), `NumMesa` (`char(4)`), `Pc` (`char(20)`), `Usuario` (`char(5)`), `Status` (`int`: `0` libre, `1` en uso) | Bloqueo exclusivo de concurrencia Web ↔ Web y Web ↔ VB6. **Nunca ejecutar `DELETE`:** solo `UPDATE Status = 0/1` e `INSERT` si no existe la fila. |
 | **Control operativo** | `NumTables` | `Folio` | Reserva correlativa de folios (entero incremental formateado a 7 dígitos con `zfill(7)`). |
 | **Cuentas** | `CtasMesas` | `Punto`, `Mesa`, `Garzon`, `Cubiertos`, `Hora`, `Status`, `Tipo`, `Docto`, `Fecha`, `Folio`, `Turno`, `Dscto`, `Cuenta`, `Hab`, `Propina`, `sw`, `Cuentas`, `Total`, `Convenio`, `Atencion`, `Habitacion`, `FolioCnv`, `Sucursal`, `Paquete`, `Admin`, `CCosto`, `Personal`, `TotalPersonal`, `Moneda` | Cabecera de cuenta y subcuentas por mesa (`Moneda = 'P'`). |
 | **Catálogo** | `Familias` | `Clase`, `NClase` | Nivel 1 del catálogo. |
@@ -116,7 +116,7 @@ Los siguientes archivos y paquetes concentran la mayor parte de la lógica y la 
 | **Despacho / Impresión** | `PCocina` (1), `PBar` (2), `PParrilla` (3), `PReposteria` (4), `PFrio` (5) | `Indice`, `SubIndice`, `Nproducto`, `Cantidad`, `folio`, `menu`, `nota` | Colas de impresión consumidas por el sistema/impresoras del local. |
 
 ### Convenciones clave legacy
-- **`Status`:** En `CtasMesas` y `Consumos`, `'0'` = activo/abierto y `'1'` = cerrado/anulado. En `ControlMesas`, `'1'` = mesa bloqueada (en uso en otro terminal/VB6).
+- **`Status`:** En `CtasMesas` y `Consumos`, `'0'` = activo/abierto y `'1'` = cerrado/anulado. En `ControlMesas`, `0` = libre y `1` = en uso (entero).
 - **`sw`:** `''`, `'0'` o `NULL` = registro válido; `'1'` = anulado.
 - **`CtasMesas.Cuenta`:** `'1'` indica pre-cuenta impresa (en el plano de mesas tiene prioridad visual `impresa` sobre `ocupada`).
 - **`CtasMesas.Cuentas` y `Consumos.Cuenta`:** Identifican el número de subcuenta (`'1'`, `'2'`, ...) dentro del mismo `Folio`.
@@ -161,6 +161,14 @@ La tabla `Usuarios` almacena las contraseñas en **texto plano** (`Usuarios.Pass
   3. **Menús armables:** Detecta si alguno de los hijos nuevos apunta a un padre que ya había sido comandado antes (`Flag = '1'`). De ser así, **rescata al padre rezagado** y antepone `(AGREGADO) ` a su nota en la tabla de despacho para alertar a cocina/bar. El padre se envía a **todas las tablas de destino de los hijos nuevos**, y cada hijo se envía a sus propios destinos con `menu = '1'`.
   4. Al finalizar `executemany`, actualiza `Flag = '1'` en los registros pendientes del `Folio`.
 
+### Concurrencia sobre `ControlMesas` e inactividad de 5 minutos
+- **Identificador por sesión (`web_pc_id`):** Al iniciar sesión (y de forma perezosa en `@custom_login_required`), se guarda `request.session['web_pc_id']` con formato `WEB_` + 12 hexadecimales (16 caracteres <= `char(20)`). Esto impide que otro dispositivo entre a la misma mesa incluso usando el mismo usuario, mientras permite recargar (`F5`) desde la misma sesión.
+- **Respeto estricto a VB6:** Solo las filas con `Pc LIKE 'WEB_%'` pertenecen a MerquenPOS y pueden expirar o liberarse desde web. Si `Pc` no inicia con `WEB_`, jamás se sobreescribe, expira ni libera.
+- **Prohibido `DELETE`:** `ControlMesas` solo alterna `Status` entre `0` y `1` (con `INSERT` únicamente cuando la fila `(PVenta, NumMesa)` aún no existe).
+- **Inactividad en tablet (4:30 + 30 s = 5:00 min):** `comanda_ticket.js` evalúa el tiempo real (`Date.now()`) desde la última interacción (`pointerdown`, `keydown`, `input`, `click`). Mientras haya actividad reciente, envía `POST /pos/api/mesa/heartbeat/` como máximo cada 60 s. A los 4 min 30 s (`270 s`) abre `#modalInactividad` con cuenta regresiva en vivo de `30 s` → `0 s` (**Seguir atendiendo** / **Salir y liberar mesa**). Al llegar a `0 s` llama a `POST /pos/api/mesa/cerrar/` (comanda pendientes y libera `ControlMesas`) y redirige a `/pos/mesas/?motivo=inactividad&mesa=<numero>`.
+- **Red de seguridad en servidor (`MESA_LOCK_TTL`):** Cada bloqueo `WEB_` registra un heartbeat en `django.core.cache` (default `330 s`). Al consultar `getEstadoMesas`, `verificar_estado_ocupacion`, `adquirir_bloqueo_mesa` o `verificar_bloqueo_activo_mesa`, `liberar_bloqueos_web_expirados()` detecta cualquier fila `WEB_*` sin heartbeat vigente, comanda automáticamente los consumos pendientes (`Flag = '0'`) del folio activo mediante `comandar_ticket()` y actualiza `ControlMesas.Status = 0`.
+- **Liberación explícita y pérdidas de bloqueo (`409`):** `seleccion_mesas_view` y `logout_global` ejecutan `liberar_bloqueos_sesion(web_pc_id)`. Si otra estación tomó la mesa, las escrituras AJAX y el heartbeat responden HTTP `409` (`status: 'lock_lost'`) y la UI redirige al plano de mesas con aviso Toast.
+
 ---
 
 ---
@@ -169,7 +177,7 @@ La tabla `Usuarios` almacena las contraseñas en **texto plano** (`Usuarios.Pass
 
 **Pantallas HTML (3):** `mesas/` (`seleccion_mesas`), `mesa/<punto>/<numero>/` (`abrir_mesa`, redirige), `comanda/<punto>/<numero>/<folio>/` (`comanda`).
 
-**Endpoints AJAX JSON (17):**
+**Endpoints AJAX JSON (19):**
 
 | Ruta | Vista | Método | Función |
 | :--- | :--- | :--- | :--- |
@@ -187,7 +195,9 @@ La tabla `Usuarios` almacena las contraseñas en **texto plano** (`Usuarios.Pass
 | `api/ticket/cubiertos/` | `api_actualizar_cubiertos` | POST | Modificar cubiertos |
 | `api/ticket/comandar/` | `api_comandar_ticket` | POST | Enviar pendientes a despacho |
 | `api/ticket/anular/` | `api_anular_ticket` | POST | Anular cuenta (con consumos solo admin/supervisor) |
-| `api/mesa/verificar/<punto>/<numero>/` | `api_verificar_mesa_vacia` | GET | Detectar mesa fantasma |
+| `api/mesa/verificar/<punto>/<numero>/` | `api_verificar_mesa_vacia` | GET | Detectar mesa fantasma y bloqueo `ControlMesas` |
+| `api/mesa/heartbeat/` | `api_heartbeat_mesa` | POST | Renovar heartbeat de bloqueo `WEB_*` (`409` si se perdió) |
+| `api/mesa/cerrar/` | `api_cerrar_mesa` | POST | Comandar pendientes (si existen) y liberar `ControlMesas` |
 | `api/mesa/anular/` | `api_anular_mesa` | POST | Liberar mesa vacía |
 | `api/mesas/<punto>/` | `api_get_mesas_punto` | GET | Estado del plano (auto-refresco 30 s) |
 

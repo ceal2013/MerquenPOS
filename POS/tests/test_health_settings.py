@@ -9,6 +9,7 @@ class SettingsConfigurationTests(SimpleTestCase):
         self.assertEqual(settings.DATABASES['default']['CONN_MAX_AGE'], 60)
         self.assertEqual(settings.CACHES['default']['BACKEND'], 'django.core.cache.backends.locmem.LocMemCache')
         self.assertGreaterEqual(settings.CATALOG_CACHE_TTL, 0)
+        self.assertGreaterEqual(settings.MESA_LOCK_TTL, 1)
         self.assertNotIn('django.contrib.admin', settings.INSTALLED_APPS)
         self.assertTrue(settings.SECURE_CONTENT_TYPE_NOSNIFF)
         self.assertEqual(settings.X_FRAME_OPTIONS, 'DENY')

@@ -48,7 +48,13 @@ Con el `venv` activado y `.env` validado:
 
 Verificación en terreno: abrir `/health/`, cargar el login, iniciar sesión con un garzón y ver el plano de mesas desde una tablet de la red local.
 
-## 4. Logs
+## 4. Concurrencia de mesas y caché en memoria
+
+La variable `MESA_LOCK_TTL` en `.env` (por defecto `330` segundos = 5 min 30 s) controla la vigencia en `django.core.cache` del heartbeat de los bloqueos web (`ControlMesas.Pc = 'WEB_*'`). Debe mantenerse por encima de los 5 minutos (`300 s`) de inactividad del navegador.
+
+> **Nota sobre `LocMemCache`:** La configuración por defecto usa `LocMemCache` (heartbeats de `ControlMesas`, caché de catálogo y rate limiting de login), lo que asume **un único proceso worker FastCGI (`wfastcgi`)** en el Application Pool de IIS. Si en el futuro se habilitan múltiples procesos worker, deberá configurarse un backend de caché compartido (ej. Redis o Memcached).
+
+## 5. Logs
 
 `logs\merquenpos.log` rota automáticamente (5 MB, 5 respaldos). Nivel configurable con `DJANGO_LOG_LEVEL` (por defecto `INFO`).
 

@@ -45,9 +45,13 @@ class SecurityViewsTests(SimpleTestCase):
         response = self.client.get('/admin/')
         self.assertEqual(response.status_code, 404)
 
-    @patch('POS.views.services.validar_acceso_folio')
+    @patch('POS.views.services.liberar_bloqueo_mesa')
+    @patch('POS.views.services.verificar_bloqueo_activo_mesa', return_value=True)
+    @patch('POS.views.services.validar_acceso_folio', return_value={'punto': '01', 'mesa': '5', 'garzon': '01'})
     @patch('POS.views.services.anular_cuenta')
-    def test_api_anular_ticket_denies_non_privileged_user_with_consumos(self, mock_anular, mock_acceso):
+    def test_api_anular_ticket_denies_non_privileged_user_with_consumos(
+        self, mock_anular, mock_acceso, mock_lock, mock_liberar
+    ):
         self._login_session(es_admin='N', es_supervisor='N')
         mock_anular.side_effect = ValueError("No se puede anular una cuenta que tiene productos registrados.")
 
@@ -58,11 +62,16 @@ class SecurityViewsTests(SimpleTestCase):
         )
         self.assertEqual(response.status_code, 403)
         mock_acceso.assert_called_once()
+        mock_lock.assert_called_once()
         mock_anular.assert_called_once_with('1001', permitir_con_consumos=False)
 
-    @patch('POS.views.services.validar_acceso_folio')
+    @patch('POS.views.services.liberar_bloqueo_mesa')
+    @patch('POS.views.services.verificar_bloqueo_activo_mesa', return_value=True)
+    @patch('POS.views.services.validar_acceso_folio', return_value={'punto': '01', 'mesa': '5', 'garzon': '01'})
     @patch('POS.views.services.anular_cuenta')
-    def test_api_anular_ticket_allows_supervisor(self, mock_anular, mock_acceso):
+    def test_api_anular_ticket_allows_supervisor(
+        self, mock_anular, mock_acceso, mock_lock, mock_liberar
+    ):
         self._login_session(es_admin='N', es_supervisor='S')
 
         response = self.client.post(
@@ -72,11 +81,17 @@ class SecurityViewsTests(SimpleTestCase):
         )
         self.assertEqual(response.status_code, 200)
         mock_acceso.assert_called_once()
+        mock_lock.assert_called_once()
         mock_anular.assert_called_once_with('1001', permitir_con_consumos=True)
+        mock_liberar.assert_called_once()
 
-    @patch('POS.views.services.validar_acceso_folio')
+    @patch('POS.views.services.renovar_bloqueo_mesa', return_value=True)
+    @patch('POS.views.services.verificar_bloqueo_activo_mesa', return_value=True)
+    @patch('POS.views.services.validar_acceso_folio', return_value={'punto': '01', 'mesa': '5', 'garzon': '01'})
     @patch('POS.views.services.agregar_producto_consumo')
-    def test_api_agregar_ticket_hides_internal_database_errors(self, mock_agregar, mock_acceso):
+    def test_api_agregar_ticket_hides_internal_database_errors(
+        self, mock_agregar, mock_acceso, mock_lock, mock_renovar
+    ):
         self._login_session()
         mock_agregar.side_effect = RuntimeError("ODBC SQL Server Driver internal table detail XY123")
 
@@ -103,9 +118,13 @@ class SecurityViewsTests(SimpleTestCase):
         self.assertNotIn('XY123', payload['message'])
         self.assertNotIn('ODBC', payload['message'])
 
-    @patch('POS.views.services.validar_acceso_folio')
+    @patch('POS.views.services.renovar_bloqueo_mesa', return_value=True)
+    @patch('POS.views.services.verificar_bloqueo_activo_mesa', return_value=True)
+    @patch('POS.views.services.validar_acceso_folio', return_value={'punto': '01', 'mesa': '5', 'garzon': '01'})
     @patch('POS.views.services.agregar_producto_consumo')
-    def test_api_agregar_ticket_returns_real_indice_and_subindice(self, mock_agregar, mock_acceso):
+    def test_api_agregar_ticket_returns_real_indice_and_subindice(
+        self, mock_agregar, mock_acceso, mock_lock, mock_renovar
+    ):
         self._login_session()
         mock_agregar.return_value = {
             'indice': 105,
@@ -151,6 +170,8 @@ class SecurityViewsTests(SimpleTestCase):
             'api_actualizar_cubiertos',
             'api_anular_mesa',
             'api_actualizar_nota',
+            'api_heartbeat_mesa',
+            'api_cerrar_mesa',
         ]
         for name in post_endpoints:
             response = self.client.get(reverse(name))
@@ -182,6 +203,8 @@ class SecurityViewsTests(SimpleTestCase):
             ('api_actualizar_nota', {'folio': '1001', 'nota_nueva': 'SIN SAL'}),
             ('api_agregar_ticket', {'folio': '1001'}),
             ('api_agregar_opciones_menu', {'folio': '1001', 'punto': '01'}),
+            ('api_heartbeat_mesa', {'punto': '01'}),
+            ('api_cerrar_mesa', {}),
         ]
         for name, payload in missing_cases:
             response = self.client.post(
@@ -215,6 +238,7 @@ class SecurityViewsTests(SimpleTestCase):
             ('api_actualizar_cubiertos', {'folio': '2002', 'cubiertos': 3}),
             ('api_anular_mesa', {'folio': '2002'}),
             ('api_actualizar_nota', {'folio': '2002', 'subindice': 10, 'nota_nueva': 'SIN SAL'}),
+            ('api_cerrar_mesa', {'folio': '2002'}),
         ]
         for name, payload in post_cases:
             response = self.client.post(
@@ -228,12 +252,13 @@ class SecurityViewsTests(SimpleTestCase):
         self.assertEqual(response_get.status_code, 403)
         self.assertEqual(mock_acceso.call_count, len(post_cases) + 1)
 
+    @patch('POS.views.services.adquirir_bloqueo_mesa', return_value={'ok': True})
     @patch('POS.views.services.obtener_cuenta_activa')
     @patch('POS.views.services.verificar_tiene_consumos')
     @patch('POS.views.services.validar_acceso_folio')
     @patch('POS.views.services.crear_nueva_cuenta', return_value='0000105')
     def test_abrir_mesa_view_redirects_instead_of_deleted_templates(
-        self, mock_crear, mock_acceso, mock_tiene, mock_activa
+        self, mock_crear, mock_acceso, mock_tiene, mock_activa, mock_bloqueo
     ):
         self._login_session()
 
