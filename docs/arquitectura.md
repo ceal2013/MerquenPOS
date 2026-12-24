@@ -23,10 +23,22 @@ MerquenPOS/
 │   ├── wsgi.py                   # Punto de entrada WSGI para IIS / wfastcgi
 │   └── asgi.py                   # Punto de entrada ASGI generado por Django
 ├── POS/                          # Aplicación principal del Punto de Venta
-│   ├── services.py               # (~1.246 líneas) Única capa de SQL Server (5 bloques funcionales)
+│   ├── services/                 # Única capa de SQL Server, dividida por dominio
+│   │   ├── __init__.py           # Re-exporta las 37 funciones públicas (__all__)
+│   │   ├── auth.py               # Login, usuarios, turno activo, garzón, healthcheck
+│   │   ├── mesas.py              # Puntos de venta, plano de mesas, cuentas y validación folio
+│   │   ├── catalogo.py           # Familias, grupos, productos, tarifas, variedades, menús y caché
+│   │   ├── comandas.py           # Consumos, menús armables, notas, subcuentas y traspasos
+│   │   └── impresion.py          # comandar_ticket y despacho a áreas de preparación
 │   ├── views.py                  # (~457 líneas) 3 vistas HTML y 17 endpoints AJAX JSON
 │   ├── urls.py                   # Definición de rutas bajo /pos/
-│   ├── tests.py                  # (~222 líneas) 12 pruebas unitarias con SimpleTestCase y mocks
+│   ├── tests/                    # Suite unitaria modular (SimpleTestCase + mocks)
+│   │   ├── __init__.py
+│   │   ├── test_security.py      # Vistas seguras, anti-IDOR, rate limiting, payloads
+│   │   ├── test_services.py      # Reglas de negocio, concurrencia, re-exportaciones
+│   │   ├── test_perf.py          # Caché de catálogo y activos vendor offline sin CDNs
+│   │   ├── test_ui.py            # Contrastes, base.html, PWA, JS sin diálogos nativos
+│   │   └── test_health_settings.py # /health/, settings y estructura deploy/ + docs/
 │   ├── models.py                 # Vacío (NO usar modelos administrados del ORM)
 │   ├── apps.py                   # Configuración de la app POS
 │   └── migrations/               # Sin migraciones propias (solo __init__.py)
@@ -43,23 +55,25 @@ MerquenPOS/
     ├── icons/                    # Íconos PNG cuadrados para pantalla de inicio (192x192, 512x512)
     ├── POS/                      # CSS y JS propios cacheables por IIS
     │   ├── css/                  # mesas.css, comanda.css
-    │   └── js/                   # mesas.js, comanda.js
+    │   └── js/                   # common.js, mesas.js, comanda_state.js, comanda_catalogo.js, comanda_menu.js, comanda_ticket.js
     └── vendor/                   # Dependencias locales offline (sin CDN externo)
         ├── bootstrap/            # Bootstrap 5.3.3 (CSS y JS bundle)
         └── fontawesome/          # Font Awesome 6.4.0 (CSS y webfonts/)
 ```
 
 ### Notas estructurales verificadas
-- `POS/services.py` está organizado en 5 bloques explícitos: **(1)** Configuración global y login, **(2)** Plano de mesas, **(3)** Gestión de cuentas y folios, **(4)** Catálogo de menú dinámico y **(5)** Gestión de la comanda (`Consumos`) y despacho.
+- `POS/services/` está organizado en 5 módulos de dominio: `auth.py` (configuración global, login, turno y healthcheck), `mesas.py` (plano de mesas, cuentas y validación de folios), `catalogo.py` (catálogo dinámico, tarifas, variedades, menús y caché), `comandas.py` (consumos, notas, subcuentas y traspasos) e `impresion.py` (despacho a cocina/bar/etc.). `POS/services/__init__.py` re-exporta explícitamente las 37 funciones públicas en `__all__`.
+- En el frontend, `static/POS/js/common.js` centraliza `getCookie`, `mostrarToast` y `parseJsonResponse` bajo `window.MerquenPOS`. La pantalla de comanda carga en orden determinista `common.js`, `comanda_state.js`, `comanda_catalogo.js`, `comanda_menu.js` y `comanda_ticket.js` compartiendo estado bajo `window.MerquenPOS.comanda` (sin bundlers ni ES Modules).
 - `POS/views.py` mantiene en `abrir_mesa_view` referencias GET a `POS/confirmar_anulacion.html` y `POS/cubiertos.html`, plantillas que no existen en `templates/POS/` porque la operación actual desde `templates/POS/mesas.html` resuelve apertura de cubiertos y anulación de mesas vacías mediante modales Bootstrap y endpoints AJAX.
 - `STATIC_ROOT` apunta a `BASE_DIR / 'staticfiles'` (generado en servidor mediante `collectstatic`).
 - Las plantillas `login.html`, `POS/mesas.html` y `POS/comanda.html` heredan de `templates/base.html` (bloques `title`, `viewport`, `extra_css`, `extra_head`, `body_attrs`, `content`, `extra_js`). Bootstrap JS bundle se carga en la base antes de `extra_js`.
 - `POS.services.verificar_conexion_db` ejecuta `SELECT 1` para `/health/`.
 
 ### Regla estricta para archivos grandes (Ediciones Quirúrgicas)
-Los siguientes archivos concentran la mayor parte de la lógica y la interfaz:
-- `POS/services.py`
+Los siguientes archivos y paquetes concentran la mayor parte de la lógica y la interfaz:
+- `POS/services/`
 - `POS/views.py`
+- `static/POS/js/`
 - `templates/POS/comanda.html`
 - `templates/POS/mesas.html`
 
@@ -73,12 +87,12 @@ Los siguientes archivos concentran la mayor parte de la lógica y la interfaz:
 
 ### Reglas inviolables de persistencia
 1. **Sin ORM para tablas legacy:** `POS/models.py` está vacío intencionalmente. **Prohibido** crear modelos administrados, ejecutar `makemigrations` o aplicar `migrate` que alteren o creen restricciones sobre tablas legacy compartidas con VB6. El panel `/admin/` permanece deshabilitado en `MerquenPOS/urls.py`.
-2. **SQL crudo centralizado en `POS/services.py`:** Prohibido escribir consultas SQL en `views.py` o en cualquier otro módulo. Todo acceso a datos se ejecuta con `connection.cursor()` dentro de `POS/services.py`.
+2. **SQL crudo centralizado en `POS/services/`:** Prohibido escribir consultas SQL en `views.py` o en cualquier otro módulo. Todo acceso a datos se ejecuta con `connection.cursor()` dentro de `POS/services/`.
 3. **Consultas 100% parametrizadas:** Utilizar siempre placeholders `%s` (`cursor.execute(sql, params)` / `cursor.executemany`). **Prohibido** concatenar o interpolar entradas de usuario dentro de cadenas SQL. (La única interpolación controlada permitida es el nombre de tabla desde la whitelist interna `destinos_impresion` y placeholders `%s` dinámicos para listas `IN`.)
 4. **Limpieza de campos `CHAR` legacy:** VB6 suele dejar espacios a la derecha en columnas `CHAR`; limpiar siempre cadenas con `.strip()` en Python o `LTRIM(RTRIM(...))` en SQL.
 5. **Transacciones atómicas (`@transaction.atomic`):** Toda operación crítica de escritura múltiple o reserva de correlativos debe ejecutarse bajo `@transaction.atomic`. Actualmente lo aplican: `generar_nuevo_folio`, `crear_nueva_cuenta`, `crear_cuenta_extra`, `agregar_producto_consumo`, `agregar_opciones_a_menu_existente` y `comandar_ticket`.
 
-### Tablas legacy reales verificadas en `POS/services.py`
+### Tablas legacy reales verificadas en `POS/services/`
 
 | Categoría | Tabla | Columnas relevantes usadas en código | Propósito |
 | :--- | :--- | :--- | :--- |

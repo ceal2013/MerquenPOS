@@ -25,7 +25,7 @@
    python manage.py collectstatic --noinput
    ```
    Copiar `deploy/staticfiles_web.config.example` a `staticfiles\web.config` y crear en IIS un directorio virtual `/static` que apunte a `staticfiles\`, para que IIS sirva los estáticos sin invocar a Python.
-8. **Permisos:** conceder al grupo `IIS_IUSRS` lectura/ejecución sobre la carpeta del proyecto y el `venv`, y **modificación** sobre `logs\` (log rotativo `logs\merquenpos.log`).
+8. **Permisos:** conceder al grupo `IIS_IUSRS` lectura/ejecución sobre la carpeta del proyecto y el `venv`. **Obligatorio:** otorgar permisos de **Lectura y Escritura (Modificar)** al usuario/grupo `IIS_IUSRS` sobre la carpeta `logs\` en Windows Server para que `RotatingFileHandler` (`logs\merquenpos.log`) no falle al arrancar FastCGI (`wfastcgi`).
 9. **Application Pool:** sin código administrado, pipeline integrado; reciclar tras cualquier cambio.
 
 ## 2. Actualización de una instalación existente
@@ -51,3 +51,5 @@ Verificación en terreno: abrir `/health/`, cargar el login, iniciar sesión con
 ## 4. Logs
 
 `logs\merquenpos.log` rota automáticamente (5 MB, 5 respaldos). Nivel configurable con `DJANGO_LOG_LEVEL` (por defecto `INFO`).
+
+> **Importante:** En Windows Server, asegúrate de que el grupo `IIS_IUSRS` tenga permisos de **Lectura y Escritura (Modificar)** sobre `logs\`. Sin ese permiso, `RotatingFileHandler` fallará al iniciar el proceso FastCGI (`wfastcgi`) y el sitio devolverá error `500`.
